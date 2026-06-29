@@ -217,6 +217,31 @@ def test_active_missing_drops_sent_and_hidden() -> None:
     assert out["منتج_المنافس"].tolist() == ["P2"]
 
 
+def test_missing_row_key_falls_back_to_name() -> None:
+    from ui.pages.missing import missing_row_key
+    # رابط صالح ⇒ يُستخدم كما هو
+    assert missing_row_key({"رابط_المنافس": "http://c/1"}) == "http://c/1"
+    # رابط مفقود/«nan» ⇒ مفتاح اسم مستقر «name::الاسم»
+    assert missing_row_key({"رابط_المنافس": "nan", "منتج_المنافس": "P9"}) == "name::P9"
+    assert missing_row_key({"منتج_المنافس": "P9"}) == "name::P9"
+    # لا رابط ولا اسم ⇒ لا مفتاح مستقر
+    assert missing_row_key({}) == ""
+    assert missing_row_key({"رابط_المنافس": "", "منتج_المنافس": ""}) == ""
+
+
+def test_active_missing_drops_no_link_marked_by_name() -> None:
+    """منتج مفقود بلا رابط منافس يُعلَّم بمفتاح اسم ⇒ يختفي من المفقودات (إصلاح #2)."""
+    from ui.pages.missing import active_missing, missing_row_key
+    df = pd.DataFrame({
+        "منتج_المنافس": ["P1", "P2"],
+        "رابط_المنافس": ["", ""],          # كلاهما بلا رابط منافس
+    })
+    state = AppState()
+    state.mark_missing_processed(missing_row_key(df.iloc[0]))  # علّم P1 بالاسم
+    out = active_missing(df, state)
+    assert out["منتج_المنافس"].tolist() == ["P2"]
+
+
 # ── action_bar ──
 def test_page_keys() -> None:
     df = pd.DataFrame({"معرف_المنتج": ["a", " b ", ""]})

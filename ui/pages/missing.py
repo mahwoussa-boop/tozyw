@@ -36,6 +36,27 @@ _CONF_CHOICES = ("الكل", "مؤكد", "محتمل", "مشكوك")
 # روابط غير صالحة: لا يُعتدّ بها كرابط «مُعالَج» (str(NaN)=="nan" لرابط مفقود).
 _JUNK_LINKS = frozenset({"", "nan", "none", "null", "na", "0", "-"})
 
+# بادئة مفتاح اسم مستقر للمفقودات بلا رابط منافس (COL_COMP_LINK فارغ): تُعلَّم
+# بـ «name::الاسم» فتُطابَق في active_missing وتختفي بعد الإرسال كأي مفقود.
+_NAME_KEY_PREFIX = "name::"
+
+
+def missing_row_key(row: Any) -> str:
+    """مفتاح مُعالجة مستقر لصف مفقود: الرابط الصالح، وإلا «name::اسم_المنافس». خالص.
+
+    يضمن أن منتجاً بلا رابط منافس صالح (COL_COMP_LINK فارغ/«nan») يُعلَّم بمفتاح
+    ثابت من الاسم — فلا يبقى عالقاً في المفقودات بعد إرساله (يطابقه active_missing).
+    يعيد "" إن غاب الرابط والاسم معاً (لا شيء مستقر نُعلّق عليه).
+    """
+    getter = row.get if hasattr(row, "get") else (lambda k, d=None: None)
+    link = str(getter(COL_COMP_LINK, "") or "").strip()
+    if link.lower() not in _JUNK_LINKS:
+        return link
+    name = str(getter(COL_COMP_NAME, "") or "").strip()
+    if name and name.lower() not in _JUNK_LINKS:
+        return f"{_NAME_KEY_PREFIX}{name}"
+    return ""
+
 
 # ══════════════════════════════════════════════════════════════════════
 #  دوال خالصة (Pure Functions — قابلة للاختبار بلا Streamlit)
@@ -84,18 +105,24 @@ def active_missing(df: pd.DataFrame, state: AppState) -> pd.DataFrame:
     if not isinstance(df, pd.DataFrame) or df.empty:
         return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
     drop = pd.Series(False, index=df.index)
-    if COL_COMP_LINK in df.columns:
-        # حماية: تجاهل الروابط غير الصالحة على الجانبين. str(NaN)=="nan" لرابط
-        # مفقود؛ بدون هذا التصفية يطابق رابطٌ ملوّث ("nan") كلَّ صفّ بلا رابط
-        # فتختفي كل المفقودات. (#bug: 24K مفقود تختفي بسبب "nan" في processed).
-        valid_proc = {
-            str(u).strip() for u in state.processed_missing_urls
-            if str(u).strip().lower() not in _JUNK_LINKS
-        }
-        if valid_proc:
-            links = df[COL_COMP_LINK].astype(str).str.strip()
-            valid_link = ~links.str.lower().isin(_JUNK_LINKS)
-            drop = drop | (links.isin(valid_proc) & valid_link)
+    # حماية: تجاهل الروابط غير الصالحة على الجانبين. str(NaN)=="nan" لرابط
+    # مفقود؛ بدون هذا التصفية يطابق رابطٌ ملوّث ("nan") كلَّ صفّ بلا رابط
+    # فتختفي كل المفقودات. (#bug: 24K مفقود تختفي بسبب "nan" في processed).
+    valid_proc = {
+        str(u).strip() for u in state.processed_missing_urls
+        if str(u).strip().lower() not in _JUNK_LINKS
+    }
+    if valid_proc and COL_COMP_LINK in df.columns:
+        links = df[COL_COMP_LINK].astype(str).str.strip()
+        valid_link = ~links.str.lower().isin(_JUNK_LINKS)
+        drop = drop | (links.isin(valid_proc) & valid_link)
+    if valid_proc and COL_COMP_NAME in df.columns:
+        # المفقودات بلا رابط صالح تُعلَّم بمفتاح اسم «name::الاسم» — نُسقطها أيضاً
+        # كي تنتقل إلى «تمت المعالجة» بدل البقاء عالقةً في المفقودات.
+        names = df[COL_COMP_NAME].astype(str).str.strip()
+        name_keys = _NAME_KEY_PREFIX + names
+        valid_name = (names != "") & ~names.str.lower().isin(_JUNK_LINKS)
+        drop = drop | (name_keys.isin(valid_proc) & valid_name)
     if COL_COMP_NAME in df.columns:
         drop = drop | df[COL_COMP_NAME].astype(str).map(state.is_hidden)
     return df[~drop]
@@ -328,12 +355,12 @@ def _bulk_send_make(
     if report.export_result.get("success"):
         sent = report.export_result.get("sent", report.exported_count)
         st.success(f"✅ تم إرسال {sent} منتج إلى Make.com")
-        # تعليم المُرسلة كمعالَجة
+        # تعليم المُرسلة كمعالَجة (بمفتاح مستقر: الرابط أو «name::الاسم» عند غيابه)
         for idx in selected:
             row = view_df.loc[idx]
-            link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
-            if link:
-                state.mark_missing_processed(link)
+            key = missing_row_key(row)
+            if key:
+                state.mark_missing_processed(key)
         state.persist_results()
     else:
         msg = report.export_result.get("message", "خطأ غير معروف")
@@ -397,8 +424,8 @@ def _render_interactive_card(
         )
 
     with c_send:
-        link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
-        processed = link in state.processed_missing_urls if link else False
+        key = missing_row_key(row)
+        processed = bool(key) and key in state.processed_missing_urls
 
         if processed:
             st.button("✅ تم الإرسال", key=f"qs_{idx}", disabled=True,
@@ -479,12 +506,12 @@ def _enrich_and_send_single(
     if report.export_result.get("success"):
         st.success(f"✅ تم تجهيز وإرسال «{pname[:40]}» بسعر {price:,.0f} ر.س")
 
-        # تعليم كمعالَج
-        link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
-        if link:
-            state.mark_missing_processed(link)
+        # تعليم كمعالَج (بمفتاح مستقر: الرابط أو «name::الاسم» عند غياب الرابط)
+        key = missing_row_key(row)
+        if key:
+            state.mark_missing_processed(key)
             state.log_action(
-                key=link, name=pname, action="تجهيز وإرسال (مفقود)",
+                key=key, name=pname, action="تجهيز وإرسال (مفقود)",
                 detail=f"إثراء تلقائي + إرسال بسعر {price:,.0f} ر.س ← Make",
                 kind="missing",
             )
