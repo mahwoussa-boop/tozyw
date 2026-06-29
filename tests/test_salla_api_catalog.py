@@ -99,3 +99,50 @@ def test_store_catalog_dataframe(monkeypatch) -> None:
 def test_store_catalog_dataframe_empty_is_none(monkeypatch) -> None:
     monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
     assert salla_api.store_catalog_dataframe(_get=lambda *a, **k: _Resp({"data": []})) is None
+
+
+# ════════════════════════════════════════════════════════════════════
+#  update_product — تعديل موجّه (PUT) لمنتج قائم
+# ════════════════════════════════════════════════════════════════════
+def _capturing_put(store):
+    def _put(url, **kw):
+        store["url"] = url
+        store["json"] = kw.get("json")
+        return _Resp({"data": {"id": 7, "updated": True}})
+    return _put
+
+
+def test_update_product_sends_only_given_fields(monkeypatch) -> None:
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    cap = {}
+    out = salla_api.update_product(
+        7, _put=_capturing_put(cap),
+        brand_id=12, metadata_title="عنوان", metadata_description="وصف",
+    )
+    assert out == {"id": 7, "updated": True}
+    assert cap["url"].endswith("/products/7")
+    assert cap["json"] == {"brand_id": 12, "metadata_title": "عنوان", "metadata_description": "وصف"}
+
+
+def test_update_product_drops_empty_fields(monkeypatch) -> None:
+    """التعديل الموجّه يُسقط الفارغ كي لا يمحو بيانات قائمة."""
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    cap = {}
+    salla_api.update_product(7, _put=_capturing_put(cap), brand_id=12, metadata_title="", category_id=None)
+    assert cap["json"] == {"brand_id": 12}          # الفارغ مُسقَط
+
+
+def test_update_product_all_empty_is_noop(monkeypatch) -> None:
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    called = {"n": 0}
+    def _put(*a, **k):
+        called["n"] += 1
+        return _Resp({})
+    assert salla_api.update_product(7, _put=_put, metadata_title="", brand_id=None) is None
+    assert called["n"] == 0                          # لا نداء شبكة أصلاً
+
+
+def test_update_product_no_token(monkeypatch) -> None:
+    monkeypatch.delenv("SALLA_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("SALLA_API_TOKEN", raising=False)
+    assert salla_api.update_product(7, brand_id=12, _put=lambda *a, **k: _Resp({})) is None

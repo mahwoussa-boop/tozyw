@@ -110,6 +110,38 @@ def get_or_create_category(name: str) -> Optional[int]:
     return _search("categories", name) or _create("categories", name)
 
 
+def update_product(product_id, _put=None, **fields) -> Optional[dict]:
+    """يعدّل منتجاً موجوداً في سلة تعديلاً **موجّهاً** (PUT يُرسل الحقول المُمرَّرة فقط).
+
+    للاستخدام: تحديث ماركة/تصنيف/SEO لمنتج قائم (brand_id, category_id,
+    metadata_title, metadata_description, …). **لا يُستخدَم لمسار التسعير** —
+    الحقول الفارغة تُسقَط هنا صراحةً كي لا يمحو تحديثٌ موجّهٌ بياناتٍ قائمة.
+
+    آمن: بلا توكن، أو معرّف فارغ، أو لا حقول صالحة، أو عند الفشل ⇒ ``None``.
+    ``_put`` قابل للحقن (اختبار). يعيد ``data`` من رد سلة عند النجاح.
+    """
+    pid = str(product_id or "").strip()
+    # أسقط الحقول الفارغة (PATCH موجّه — لا نرسل ما يمحو البيانات)
+    payload = {k: v for k, v in fields.items() if v not in (None, "", [], {})}
+    if not is_configured() or not pid or not payload:
+        return None
+    put = _put or requests.put
+    try:
+        r = put(
+            f"{_base()}/products/{pid}", headers=_headers(),
+            json=payload, timeout=_TIMEOUT,
+        )
+        if getattr(r, "status_code", 0) in (200, 201):
+            return (r.json() or {}).get("data") or {}
+        logger.warning(
+            "تعديل المنتج %s رجع HTTP %s: %s",
+            pid, getattr(r, "status_code", "?"), getattr(r, "text", "")[:200],
+        )
+    except Exception as e:
+        logger.warning("تعديل المنتج %s فشل: %s", pid, e)
+    return None
+
+
 # ════════════════════════════════════════════════════════════════════════════
 #  سحب كتالوج المتجر (Products) — تحديث آلي بدل التصدير اليدوي
 # ════════════════════════════════════════════════════════════════════════════
