@@ -276,6 +276,122 @@ def _split_notes(raw: Any) -> List[str]:
 
 
 # ── الدالة الرئيسية ─────────────────────────────────────────────────────────
+def _links_block(brand_name: str, category_name: str = "", gender: str = "") -> str:
+    """كتلة «اكتشف المزيد» بروابط mahwous.com الحقيقية (lookup من السايت ماب).
+
+    آمن: عند تعذّر اللوكاب يتدرّج إلى رابط المتجر العام فلا يبقى بلا روابط.
+    """
+    brand_url = cat_url = None
+    cat_label = category_name
+    try:
+        from utils import mahwous_links as _ml
+        if brand_name:
+            brand_url = _ml.lookup_brand_url(brand_name)
+        if category_name:
+            cat_url = _ml.lookup_category_url(category_name)
+        if not cat_url and gender:
+            cat_url = _ml.lookup_category_url_for_perfume(gender)
+            cat_label = ("العطور النسائية" if "نسائي" in gender
+                         else "العطور الرجالية" if "رجال" in gender else "العطور")
+    except Exception:
+        pass
+    _a = 'style="color:#8b6914;text-decoration:none;font-size:14px;"'
+    lis = []
+    if brand_url and brand_name:
+        lis.append(f'<li style="margin:1px 0;"><a href="{brand_url}" {_a}>تصفّح ماركة {brand_name} ←</a></li>')
+    if cat_url and cat_label:
+        lis.append(f'<li style="margin:1px 0;"><a href="{cat_url}" {_a}>تصفّح {cat_label} ←</a></li>')
+    lis.append(f'<li style="margin:1px 0;"><a href="https://mahwous.com" {_a}>المزيد من متجر مهووس ←</a></li>')
+    return (
+        '<div style="margin:3px 0;padding:6px 12px;background:#f9f9f9;border-radius:8px;">'
+        '<h4 style="font-size:15px;color:#1a1a1a;margin:0 0 3px;font-weight:600;">🔗 اكتشف المزيد</h4>'
+        f'<ul style="margin:0;padding:0 10px;list-style:none;">{"".join(lis)}</ul></div>'
+    )
+
+
+_CARE_USAGE = {
+    "hair": ("عناية بالشعر", "ضعه على شعر رطب نظيف، دلّك فروة الرأس والأطراف، اتركه المدة الموصى بها ثم اشطفه جيداً."),
+    "body": ("عناية بالجسم", "وزّعه على بشرة نظيفة بحركات دائرية لطيفة حتى يُمتَص بالكامل."),
+    "makeup": ("مستحضر تجميل", "طبّقيه بأدوات نظيفة للحصول على نتيجة متقنة، وأزيليه بمنظّف مناسب."),
+    "care": ("مستحضر عناية", "اتبع التعليمات المدوّنة على العبوة، واستخدم الكمية المناسبة بانتظام لأفضل نتيجة."),
+}
+
+
+def _care_subtype(text: str) -> str:
+    t = text.lower()
+    if any(k in t for k in ("مكياج", "أحمر شفاه", "ماسكرا", "كحل", "فاونديشن", "makeup", "lipstick", "mascara")):
+        return "makeup"
+    if any(k in t for k in ("شعر", "شامبو", "بلسم", "كيراتين", "بروتين", "علاج الزيت", "حمام", "hair")):
+        return "hair"
+    if any(k in t for k in ("جسم", "بشره", "بشرة", "لوشن", "زبده", "زبدة", "مرطب", "body")):
+        return "body"
+    return "care"
+
+
+def _golden_care_html(product_name: str, brand: str, category: str, size: str, product: Dict) -> str:
+    """قالب مهووس الذهبي لمنتجات العناية/المكياج — نفس فخامة العطر، محتوى عناية،
+    بلا أيّ لغة عطور (لا EDP/نقاط نبض)، وروابط mahwous حقيقية."""
+    import re as _re2
+
+    short = (product_name or "منتج").strip()
+    sub = _care_subtype(f"{product_name} {category}")
+    type_label, usage = _CARE_USAGE[sub]
+    size_label = f"{size} مل" if str(size).isdigit() else (str(size or "").strip())
+    br = (brand or "").strip() or "ماركة عالمية"
+
+    ingredients = _first(product, ("المكونات", "ingredients", "active_ingredients"), "")
+    if ingredients:
+        ing_html = f'<p style="margin:0;font-size:14.5px;color:#333;line-height:1.6;">{ingredients}</p>'
+    else:
+        ing_html = ('<p style="margin:0;font-size:14.5px;color:#333;line-height:1.6;">تركيبة غنية بمكوّنات '
+                    'فعّالة تعتني بحاجتك وتمنحك نتيجة ملموسة مع الاستخدام المنتظم.</p>')
+
+    details = (
+        '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:0 0 4px;">'
+        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الماركة:</strong> {br}</p>'
+        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>النوع:</strong> {type_label}</p>'
+        + (f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الحجم:</strong> {size_label}</p>' if size_label else "")
+        + '</div>'
+    )
+    _b = '<span style="position:absolute;right:0;color:#ddb562;">✦</span>'
+    _li = 'style="margin:1px 0;color:#333;font-size:14.5px;padding-right:18px;position:relative;"'
+    parts = [
+        f'<h2 style="margin:0 0 6px;color:#1a1a1a;font-size:20px;font-weight:800;">{short} | توصيل سريع في السعودية</h2>',
+        f'<p style="margin:0 0 6px;font-size:15px;color:#333;line-height:1.6;">{short} من {br} — {type_label} فاخر '
+        'بجودة عالمية، مصمَّم ليمنحك عناية فعّالة ونتيجة تدوم، بمعايير متجر مهووس.</p>',
+        '<h3 style="font-size:16px;color:#1a1a1a;margin:6px 0 3px;font-weight:700;">تفاصيل المنتج</h3>', details,
+        '<h3 style="font-size:16px;color:#b8860b;margin:6px 0 3px;font-weight:700;">المكوّنات الفعّالة</h3>', ing_html,
+        '<p style="background:#f5ecd4;padding:6px 12px;font-size:15px;line-height:1.5;color:#4a3a1a;font-style:italic;'
+        f'margin:6px 0;border-right:3px solid #ddb562;"><strong>همسة من خبير مهووس:</strong> لأفضل نتيجة مع {short}، '
+        f'استخدمه بانتظام واتبع طريقة الاستخدام؛ المنتج الأصلي من {br} يمنحك فرقاً واضحاً.</p>',
+        '<div style="background:#1a1a1a;color:#f5ecd4;padding:6px 12px;margin:6px 0;text-align:center;">'
+        '<p style="margin:0;font-size:14px;letter-spacing:0.4px;line-height:1.5;">'
+        'ضمان الأصالة 100% — مصادر موثوقة عالمية — تغليف هدية مجاني</p></div>',
+        '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:6px 0;">'
+        f'<h3 style="font-size:17px;color:#1a1a1a;margin:0 0 3px;font-weight:700;">لماذا تختار {short}؟</h3>'
+        '<ul style="margin:0;padding:0 10px;list-style:none;">'
+        f'<li {_li}>{_b}منتج أصلي 100% من {br}</li>'
+        f'<li {_li}>{_b}{type_label} بجودة عالمية وسعر منافس</li>'
+        f'<li {_li}>{_b}شحن سريع وتغليف هدية مجاني من مهووس</li></ul></div>',
+        '<h3 style="font-size:16px;color:#1a1a1a;margin:6px 0 3px;font-weight:700;">طريقة الاستخدام</h3>',
+        f'<p style="margin:0 0 6px;font-size:14.5px;color:#444;line-height:1.6;">{usage} للاستخدام الخارجي فقط.</p>',
+        '<div style="margin:3px 0;"><h3 style="font-size:15px;color:#1a1a1a;border-bottom:1px solid #f5ecd4;'
+        'padding-bottom:6px;margin:0 0 3px;font-weight:700;">الأسئلة الشائعة</h3>'
+        '<h4 style="font-size:16px;color:#1a1a1a;margin:4px 0;font-weight:600;">هل المنتج أصلي 100%؟</h4>'
+        '<p style="line-height:1.5;color:#444;font-size:14.5px;margin:0 0 4px;">نعم، جميع منتجات مهووس أصلية 100% '
+        'ومستوردة من وكلاء معتمدين، وتصلك في عبوتها الأصلية مع ضمان الجودة.</p>'
+        '<h4 style="font-size:16px;color:#1a1a1a;margin:4px 0;font-weight:600;">هل يناسب الاستخدام المنتظم؟</h4>'
+        '<p style="line-height:1.5;color:#444;font-size:14.5px;margin:0 0 4px;">نعم، تركيبته مناسبة للاستخدام حسب '
+        'التعليمات المدوّنة على العبوة.</p></div>',
+        _links_block(brand, category),
+        '<p style="text-align:center;font-size:15px;color:#1a1a1a;margin:6px 0 2px;font-weight:600;">'
+        'اطلبه قبل نفاد الكمية — شحن سريع لجميع المدن</p>',
+        f'<p style="font-size:12px;color:#999;margin:2px 0;">كلمات البحث: {short} | {br}</p>',
+    ]
+    html = f'<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;color:#333;line-height:1.5;">{"".join(parts)}</div>'
+    return _re2.sub(r"\s{2,}", " ", html.replace("\n", " ")).strip()
+
+
 def build_golden_description(product: Dict) -> str:
     """يبني وصف مهووس الذهبي الكامل من dict المنتج. حتمي، بلا API.
 
@@ -297,15 +413,11 @@ def build_golden_description(product: Dict) -> str:
         "",
     )
     try:
-        from utils.salla_shamel_export import _detect_product_type, generate_salla_html_description
+        from utils.salla_shamel_export import _detect_product_type
         _ptype = _detect_product_type(product_name, _category)
         if _ptype in ("care", "makeup"):
-            return generate_salla_html_description(
-                product_name=product_name,
-                brand_name=brand_col or "غير متوفر",
-                description_text=_first(product, ("الوصف_الخام", "نص_المنتج", "وصف_المنتج"), ""),
-                product_type=_ptype,
-                category=_category,
+            return _golden_care_html(
+                product_name, brand_col, _category, _extract_size(product_name), product,
             )
     except Exception:
         pass
@@ -416,16 +528,8 @@ def build_golden_description(product: Dict) -> str:
         f'<ul style="margin:0;padding:0 10px;list-style:none;">{why_lis}</ul></div>'
     )
 
-    # ═══ 10: LINKS ═══
-    gender_link = "العطور النسائية" if gender == "نسائي" else ("العطور الرجالية" if gender == "رجالي" else "العطور")
-    links = (
-        '<div style="margin:3px 0;padding:6px 12px;background:#f9f9f9;border-radius:8px;">'
-        '<h4 style="font-size:15px;color:#1a1a1a;margin:0 0 3px;font-weight:600;">🔗 اكتشف المزيد</h4>'
-        '<ul style="margin:0;padding:0 10px;list-style:none;">'
-        f'<li style="margin:1px 0;"><a href="https://mahwous.com" style="color:#8b6914;text-decoration:none;font-size:14px;">تصفح {gender_link} ←</a></li>'
-        '<li style="margin:1px 0;"><a href="https://mahwous.com/taghlieef-hadaya/c1893373528" style="color:#8b6914;text-decoration:none;font-size:14px;">تغليف هدايا فاخر ←</a></li>'
-        '</ul></div>'
-    )
+    # ═══ 10: LINKS — روابط mahwous.com حقيقية (ماركة + تصنيف) من السايت ماب ═══
+    links = _links_block(brand, _category, gender)
 
     # ═══ 11: FAQ ═══
     faq = (
