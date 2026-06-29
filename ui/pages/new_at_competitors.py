@@ -95,6 +95,118 @@ def _render_zero_quantity(st: Any, rowd: dict, wkey: str) -> None:
             _send_quantity(st, pid, name, int(qty))
 
 
+# ── إجراءات بطاقة «جديد»: تجهيز وإرسال Make / إخفاء (مثل صفحة المفقودات) ────
+def _is_actioned(state: AppState, rowd: dict) -> bool:
+    """هل عُولج هذا المنتج (أُرسِل أو أُخفي)؟ — لإسقاطه من «جديد المنافسين» بعد الإجراء."""
+    name = str(rowd.get("منتج_المنافس") or "").strip()
+    if name and state.is_hidden(name):
+        return True
+    from ui.pages.missing import missing_row_key
+    key = missing_row_key(rowd)
+    return bool(key) and key in state.processed_missing_urls
+
+
+def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str) -> None:
+    """يُثري منتج منافس (غير مملوك) تلقائياً ثم يرسله إلى Make.com.
+
+    يبني صفّاً واحداً بمفاتيح المحرك ويضبط ``مستوى_الثقة=green`` (مؤكَّد: موجود عند
+    المنافس وغير مملوك لدينا)، ثم يمرّره عبر ``MissingProductsOrchestrator``
+    (إثراء + بوابة جودة + بوابة منع التكرار + إرسال). يعيد استخدام مسار المفقودات.
+    """
+    import os
+
+    name = str(rowd.get("منتج_المنافس") or "").strip()
+    price_val = st.session_state.get(f"nac_price_{wkey}")
+    try:
+        price = float(price_val) if price_val else 0.0
+    except (TypeError, ValueError):
+        price = 0.0
+    if price <= 0:
+        st.warning("⚠️ السعر غير صالح — عدّل السعر أولاً")
+        return
+    if not os.environ.get("WEBHOOK_NEW_PRODUCTS", ""):
+        st.error("⚠️ رابط Webhook غير مهيّأ (.env)")
+        return
+
+    with st.spinner(f"⏳ تجهيز «{name[:40]}» (إثراء + وصف + إرسال)…"):
+        try:
+            from services.missing_orchestrator import MissingProductsOrchestrator
+            row = dict(rowd)
+            row["سعر_المنافس"] = price
+            row["السعر_المقترح"] = price
+            row["مستوى_الثقة"] = "green"   # مؤكَّد مفقود (عند المنافس وغير مملوك)
+            orch = MissingProductsOrchestrator(
+                our_catalog_df=getattr(state, "our_catalog", None),
+                enrich_with_ai=True,
+            )
+            report = orch.process_dataframe(pd.DataFrame([row]), export_target="make")
+        except Exception as exc:
+            st.error(f"❌ فشل التجهيز: {exc}")
+            return
+
+    if report.export_result.get("success"):
+        st.success(f"✅ تم تجهيز وإرسال «{name[:40]}» بسعر {price:,.0f} ر.س")
+        from ui.pages.missing import missing_row_key
+        key = missing_row_key(row)
+        if key:
+            state.mark_missing_processed(key)
+            state.log_action(
+                key=key, name=name, action="تجهيز وإرسال (جديد المنافسين)",
+                detail=f"إثراء تلقائي + إرسال بسعر {price:,.0f} ر.س ← Make",
+                kind="missing",
+            )
+            state.persist_results()
+        st.rerun()
+    else:
+        errors = report.errors or []
+        msg = report.export_result.get("message", "خطأ غير معروف")
+        st.error(f"❌ {errors[0] if errors else msg}")
+
+
+def _hide_product(st: Any, state: AppState, rowd: dict) -> None:
+    """يُخفي منتجاً من «جديد المنافسين» (حذف ناعم قابل للتراجع من «تمت المعالجة»)."""
+    name = str(rowd.get("منتج_المنافس") or "").strip()
+    if not name:
+        return
+    state.hide(name)
+    state.log_action(
+        key=name, name=name, action="تجاهل/إخفاء",
+        detail="أُزيل من «جديد المنافسين»", kind="hidden",
+    )
+    state.persist_results()
+    st.rerun()
+
+
+def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None:
+    """أزرار إجراء أسفل بطاقة «جديد»: سعر + تجهيز وإرسال Make (لغير المملوك) + إخفاء."""
+    owned = rowd.get(KEY_OWNERSHIP) == "owned"
+    try:
+        comp_price = float(rowd.get("سعر_المنافس", 0) or 0)
+    except (TypeError, ValueError):
+        comp_price = 0.0
+    suggested = max(comp_price - 1, 0.0) if comp_price > 0 else 0.0
+
+    c_price, c_send, c_hide = st.columns([2, 3, 1.5])
+    with c_price:
+        st.number_input(
+            "💰 السعر (ر.س)", min_value=0.0, value=float(suggested), step=1.0,
+            key=f"nac_price_{wkey}",
+            help="السعر المقترح = سعر المنافس − 1. عدّل حسب الحاجة.",
+        )
+    with c_send:
+        if owned:
+            st.button("✅ تملكه — لا إضافة", key=f"nac_send_{wkey}",
+                      disabled=True, width="stretch",
+                      help="هذا المنتج موجود في كتالوجك — لا حاجة لإضافته")
+        elif st.button("🚀 تجهيز وإرسال Make", key=f"nac_send_{wkey}",
+                       width="stretch"):
+            _enrich_and_send_single(st, state, rowd, wkey)
+    with c_hide:
+        if st.button("❌", key=f"nac_hide_{wkey}", width="stretch",
+                     help="تجاهل / إخفاء هذا المنتج"):
+            _hide_product(st, state, rowd)
+
+
 def _matcher(st: Any):
     """يبني (مرّة لكل جلسة) مُطابِق الملكية من كتالوجنا — مكلف فيُخزّن."""
     cache = st.session_state.get("_nac_matcher")
@@ -167,6 +279,8 @@ def render(state: AppState, scraper: ScraperService) -> None:
     # ── الموحّد: تجميع متعدد المنافسين + قرار الملكية (مُخزّن لكل فلتر) ──
     sig = f"{mode}|{competitor}|{period_label}|{len(rows)}"
     feed = _feed(st, mode, sig, rows, _matcher(st))
+    # إسقاط ما عُولج (أُرسِل/أُخفي) — يُحسب لكل تشغيلة من الحالة الحيّة (لا يُخزَّن مع التغذية).
+    feed = [r for r in feed if not _is_actioned(state, r)]
     if not feed:
         st.info("لا منتجات لعرضها بعد التجميع.")
         return
@@ -183,8 +297,13 @@ def render(state: AppState, scraper: ScraperService) -> None:
             build_missing_card_html(rowd, kind=mode, accent=accent),
             unsafe_allow_html=True,
         )
+        if mode == "new":
+            # «جديد»: أزرار تجهيز وإرسال Make (لغير المملوك) + إخفاء — لكل بطاقة.
+            # مفتاح فريد قطعاً (الفهرس + الاسم) يمنع تصادم مفاتيح Streamlit.
+            wkey = f"{_idx}_{str(rowd.get('منتج_المنافس') or '')[:40]}"
+            _render_new_actions(st, state, rowd, wkey)
         # منتجاتنا في «نفذت» ⇒ زرّ تصفير/تحديث المخزون
-        if (mode == "oos"
+        elif (mode == "oos"
                 and rowd.get(KEY_OWNERSHIP) == "owned"
                 and rowd.get(KEY_OUR_PRODUCT_ID)):
             _render_zero_quantity(st, rowd, f"{_idx}_{rowd.get(KEY_OUR_PRODUCT_ID)}")
