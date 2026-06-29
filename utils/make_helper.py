@@ -220,11 +220,35 @@ def _create_category_via_salla(name: str) -> Optional[int]:
 
 
 # ── الاسم النصّي للماركة / التصنيف (يُرسَل دائماً ليُنشئه Make عند الغياب) ──
+# قيم نائبة لا تُعدّ ماركة حقيقية: تُسقَط كي لا يُنشئ Make ماركةً وهمية («غير متوفر»).
+_BRAND_BLANKS = frozenset({"", "nan", "none", "null", "غير متوفر", "غير محدد", "-"})
+
+
 def _brand_name(p: Dict) -> str:
-    return str(
+    """اسم الماركة للحمولة — يُرسَل دائماً نصّياً (Make يُنشئه عند الغياب).
+
+    يُسقط القيم النائبة (غير متوفر/nan/…)، ويتدرّج لاستخراج الماركة من اسم المنتج
+    كملاذ أخير كي لا تُرسَل الماركة فارغة (طلب المالك: الماركة مملوءة دائماً)."""
+    raw = str(
         p.get("الماركة") or p.get("الماركة_الرسمية") or
         p.get("brand")   or p.get("brand_name") or ""
     ).strip()
+    if raw.lower() not in _BRAND_BLANKS:
+        return raw
+    # تدرّج: استخراج الماركة من اسم المنتج عبر محرك الماركات (لا اختلاق — قائمة معروفة).
+    name = str(
+        p.get("أسم المنتج") or p.get("name") or p.get("المنتج") or
+        p.get("منتج_المنافس") or ""
+    ).strip()
+    if name:
+        try:
+            from utils.salla_shamel_export import _brand_from_name
+            extracted = str(_brand_from_name(name) or "").strip()
+            if extracted and extracted.lower() not in _BRAND_BLANKS:
+                return extracted
+        except Exception:
+            pass
+    return ""
 
 
 def _category_name(p: Dict) -> str:
