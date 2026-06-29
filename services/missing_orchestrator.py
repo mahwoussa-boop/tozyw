@@ -394,7 +394,11 @@ class MissingProductsOrchestrator:
                 product.get("الجنس") or product.get("gender_hint")
                 or product.get("gender") or ""
             ).strip()
-            smart = classify_category(_pn, _g)
+            _br = str(
+                product.get("الماركة") or product.get("الماركة_الرسمية")
+                or product.get("brand") or ""
+            ).strip()
+            smart = classify_category(_pn, _g, _br)
             if smart:
                 return smart
         except Exception:

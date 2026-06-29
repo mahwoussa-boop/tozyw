@@ -322,7 +322,7 @@ def _specs_text(p: Dict) -> str:
 
 
 def _seo_fields(p: Dict, name: str, brand: str) -> Dict[str, str]:
-    """مفاتيح «عنوان السيو»/«وصف السيو» للحمولة (AI إن وُجد، وإلا حتمي).
+    """مفاتيح «عنوان السيو»/«وصف السيو» للحمولة (AI إن وُجد, وإلا حتمي).
 
     آمن: أي خطأ ⇒ حقول فارغة (يُنظّفها ``_nonempty``) فلا يُكسَر الإرسال."""
     try:
@@ -331,6 +331,16 @@ def _seo_fields(p: Dict, name: str, brand: str) -> Dict[str, str]:
     except Exception as e:
         logger.warning("تعذّر توليد SEO — يُرسَل بلا عنوان/وصف سيو: %s", e)
         return {"عنوان السيو": "", "وصف السيو": ""}
+
+
+def _seo_slug(name: str, brand: str) -> str:
+    """slug إنجليزي لرابط صفحة المنتج (Brand_Name_Size). آمن: خطأ ⇒ ''."""
+    try:
+        from utils.seo_meta import build_seo_slug
+        return build_seo_slug(name, brand)
+    except Exception as e:
+        logger.warning("تعذّر توليد رابط السيو: %s", e)
+        return ""
 
 
 # ── فرض قالب مهووس الذهبي الموحَّد على وصف كل منتج (يُرسَل مع كل منتج) ───────
@@ -673,6 +683,7 @@ def send_new_products(products: List[Dict]) -> Dict:
             "المواصفات":       _specs_text(p),
             "عنوان السيو":     _seo["عنوان السيو"],         # ← SEO metadata_title (≤60)
             "وصف السيو":       _seo["وصف السيو"],           # ← SEO metadata_description (≤160)
+            "رابط السيو":      _seo_slug(name, _brand),     # ← slug إنجليزي لصفحة المنتج
         }
         # تنظيف: إزالة الحقول الفارغة (نص فارغ / None / قائمة فارغة)
         item = {k: v for k, v in item.items() if _nonempty(v)}
@@ -783,6 +794,7 @@ def send_missing_products(products: List[Dict]) -> Dict:
             "المواصفات":       _specs_text(p),
             "عنوان السيو":     _seo["عنوان السيو"],         # ← SEO metadata_title (≤60)
             "وصف السيو":       _seo["وصف السيو"],           # ← SEO metadata_description (≤160)
+            "رابط السيو":      _seo_slug(name, _brand),     # ← slug إنجليزي لصفحة المنتج
         }
         # تنظيف: إزالة الحقول الفارغة (نص فارغ / None / قائمة فارغة)
         item = {k: v for k, v in item.items() if _nonempty(v)}

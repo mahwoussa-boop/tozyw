@@ -7,9 +7,38 @@ from utils.seo_meta import (
     DESC_MAX,
     TITLE_MAX,
     build_seo_description,
+    build_seo_slug,
     build_seo_title,
     seo_fields,
 )
+
+
+# ════════════════════════════════════════════════════════════════════
+#  build_seo_slug — رابط السيو الإنجليزي
+# ════════════════════════════════════════════════════════════════════
+def test_slug_uses_ai_translation_and_appends_size() -> None:
+    ai = lambda name, brand: "Schwarzkopf_Bonawell_Hot_Oil_Treatment_Wheat"
+    s = build_seo_slug("بوناويل علاج الزيت الساخن بالقمح من شوارزكوف 225مل",
+                       brand="Schwarzkopf", _ai=ai)
+    assert s == "Schwarzkopf_Bonawell_Hot_Oil_Treatment_Wheat_225ml"  # AI + الحجم
+
+
+def test_slug_is_ascii_underscores_only() -> None:
+    s = build_seo_slug("عطر", brand="Dior", _ai=lambda n, b: "Dior Sauvage EDP!! 100ml")
+    assert all(c.isascii() for c in s)
+    assert " " not in s and "!" not in s
+
+
+def test_slug_fallback_transliterates_when_no_ai() -> None:
+    # AI يُرجع فارغاً ⇒ حرفنة حتمية (ليس فارغاً، ASCII، فيه الحجم)
+    s = build_seo_slug("ديور سوفاج 100مل", brand="Dior", _ai=lambda n, b: "")
+    assert s and all(c.isascii() for c in s)
+    assert "100ml" in s
+    assert s.startswith("Dior")
+
+
+def test_slug_empty_name() -> None:
+    assert build_seo_slug("", brand="X", _ai=lambda n, b: "") == ""
 
 
 def test_title_within_limit_and_has_store() -> None:

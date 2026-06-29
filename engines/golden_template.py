@@ -289,6 +289,27 @@ def build_golden_description(product: Dict) -> str:
     )
     brand_col = _first(product, ("الماركة", "الماركة_الرسمية", "brand", "brand_name"), "")
 
+    # ── نوع المنتج: عناية/مكياج ⇒ وصف عناية (لا لغة عطور: لا EDP ولا نقاط نبض) ──
+    #   ضمان مزدوج بجانب المُصنِّف: حتى لو تسرّب منتج عناية، وصفه يتبع نوعه.
+    _category = _first(
+        product,
+        ("تصنيف_المنتج", "التصنيف_الرسمي", "اسم التصنيف", "تصنيف المنتج", "category", "category_name"),
+        "",
+    )
+    try:
+        from utils.salla_shamel_export import _detect_product_type, generate_salla_html_description
+        _ptype = _detect_product_type(product_name, _category)
+        if _ptype in ("care", "makeup"):
+            return generate_salla_html_description(
+                product_name=product_name,
+                brand_name=brand_col or "غير متوفر",
+                description_text=_first(product, ("الوصف_الخام", "نص_المنتج", "وصف_المنتج"), ""),
+                product_type=_ptype,
+                category=_category,
+            )
+    except Exception:
+        pass
+
     top = _split_notes(_first(product, ("top_notes", "مقدمة_العطر", "الافتتاحية", "النفحات العليا"), ""))
     heart = _split_notes(_first(product, ("heart_notes", "middle_notes", "قلب_العطر", "القلب"), ""))
     base = _split_notes(_first(product, ("base_notes", "قاعدة_العطر", "القاعدة"), ""))

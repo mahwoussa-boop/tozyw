@@ -80,6 +80,91 @@ def build_seo_description(name: str, brand: str = "", family: str = "") -> str:
     return _clamp(head, DESC_MAX)
 
 
+import re as _re
+
+# تحويل عربي→لاتيني للتدرّج الحتمي (حين تتعذّر ترجمة AI).
+_AR2LAT = {
+    "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th",
+    "ج": "j", "ح": "h", "خ": "kh", "د": "d", "ذ": "th", "ر": "r", "ز": "z",
+    "س": "s", "ش": "sh", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a",
+    "غ": "gh", "ف": "f", "ق": "q", "ك": "k", "ل": "l", "م": "m", "ن": "n",
+    "ه": "h", "و": "w", "ي": "y", "ة": "a", "ى": "a", "ؤ": "o", "ئ": "e", "ء": "",
+}
+_SLUG_STOP = {"من", "مل", "ml", "the", "of", "fl", "oz"}
+
+
+def _translit(s: str) -> str:
+    return "".join(_AR2LAT.get(ch, ch) for ch in str(s or ""))
+
+
+def _size_token(text: str) -> str:
+    m = _re.search(r"(\d{1,4})\s*(?:مل|ml|mL)\b", str(text or ""), _re.I)
+    if m:
+        return f"{m.group(1)}ml"
+    m = _re.search(r"(\d{1,4})\s*(?:جم|g|gram|جرام|غرام)\b", str(text or ""), _re.I)
+    return f"{m.group(1)}g" if m else ""
+
+
+def _slug_join(*parts: str) -> str:
+    """يدمج أجزاءً إلى slug: ASCII + أرقام + شرطة سفلية، Capitalized، بلا تكرار."""
+    seen: set = set()
+    out = []
+    for p in parts:
+        for tok in _re.split(r"[^A-Za-z0-9]+", _translit(p)):
+            tl = tok.lower()
+            if not tok or tl in _SLUG_STOP or tl in seen:
+                continue
+            seen.add(tl)
+            out.append(tok if tok[:1].isupper() else tok.capitalize())
+    return "_".join(out)
+
+
+def build_seo_slug(name: str, brand: str = "", size: str = "", _ai=None) -> str:
+    """slug إنجليزي لرابط صفحة المنتج: ``Brand_Name_Size`` (شرطة سفلية، ASCII).
+
+    مثال: ``Schwarzkopf_Bonawell_Hot_Oil_Treatment_Wheat_225ml``. يحاول ترجمة AI
+    نظيفة أولاً، ويتدرّج إلى حرفنة حتمية (بلا شبكة) فلا يكون فارغاً.
+    """
+    name = str(name or "").strip()
+    if not name:
+        return ""
+    sz = _size_token(f"{size} {name}")
+    # 1) ترجمة AI نظيفة (اختياري — يتدرّج بأمان)
+    try:
+        ai = _ai if _ai is not None else _ai_slug
+        s = ai(name, brand)
+        if s:
+            s = _re.sub(r"[^A-Za-z0-9_]+", "_", s).strip("_")
+            if sz and sz.lower() not in s.lower():
+                s = f"{s}_{sz}"
+            if len(s) >= 3:
+                return s
+    except Exception:
+        pass
+    # 2) تدرّج حتمي: حرفنة الماركة + الاسم + الحجم
+    return _slug_join(brand, name, sz)
+
+
+def _ai_slug(name: str, brand: str) -> str:
+    """ترجمة الاسم إلى slug إنجليزي عبر AI (call_ai). '' عند التعذّر."""
+    try:
+        from engines.ai_engine import call_ai
+    except Exception:
+        return ""
+    prompt = (
+        "حوّل المنتج إلى slug إنجليزي لرابط صفحة المنتج بصيغة Brand_Words_Size: "
+        "كلمات إنجليزية مترجمة (لا حرفنة)، ASCII فقط، مفصولة بشرطة سفلية _، "
+        "بلا عربي وبلا رموز.\n"
+        f"الماركة: {brand}\nالاسم: {name}\nأجب بالـslug فقط بلا شرح."
+    )
+    try:
+        r = call_ai(prompt)
+        txt = r.get("response") if isinstance(r, dict) else r
+        return str(txt or "").strip()
+    except Exception:
+        return ""
+
+
 def seo_fields(
     product: Dict,
     *,
