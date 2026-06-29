@@ -146,3 +146,76 @@ def test_update_product_no_token(monkeypatch) -> None:
     monkeypatch.delenv("SALLA_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("SALLA_API_TOKEN", raising=False)
     assert salla_api.update_product(7, brand_id=12, _put=lambda *a, **k: _Resp({})) is None
+
+
+# ════════════════════════════════════════════════════════════════════
+#  fetch_brands / fetch_categories / sync_store_maps — حلّ الـIDs
+# ════════════════════════════════════════════════════════════════════
+def _maps_get(brands, cats):
+    """GET مزيّف يعيد الماركات أو التصنيفات حسب الـendpoint."""
+    def _get(url, **kw):
+        if url.endswith("/brands"):
+            return _Resp({"data": brands, "pagination": {"currentPage": 1, "totalPages": 1}})
+        if url.endswith("/categories"):
+            return _Resp({"data": cats, "pagination": {"currentPage": 1, "totalPages": 1}})
+        return _Resp({"data": []})
+    return _get
+
+
+def test_fetch_brands_returns_name_id(monkeypatch) -> None:
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    g = _maps_get([{"id": 12, "name": "Dior"}, {"id": 13, "name": "Chanel"},
+                   {"name": "بلا معرّف"}], [])
+    out = salla_api.fetch_brands(_get=g)
+    assert out == [{"name": "Dior", "id": 12}, {"name": "Chanel", "id": 13}]  # بلا-معرّف مُسقَط
+
+
+def test_fetch_categories_returns_name_id(monkeypatch) -> None:
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    g = _maps_get([], [{"id": 5, "name": "عطور رجالية"}])
+    assert salla_api.fetch_categories(_get=g) == [{"name": "عطور رجالية", "id": 5}]
+
+
+def _isolate_maps(monkeypatch, tmp_path):
+    import utils.missing_queue_manager as mqm
+    monkeypatch.setattr(mqm, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(mqm, "BRAND_CATALOG_FILE", tmp_path / "brand_catalog.csv")
+    monkeypatch.setattr(mqm, "CATEGORY_CATALOG_FILE", tmp_path / "category_catalog.csv")
+    return mqm
+
+
+def test_sync_store_maps_writes_ids(monkeypatch, tmp_path) -> None:
+    mqm = _isolate_maps(monkeypatch, tmp_path)
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    g = _maps_get([{"id": 12, "name": "Dior"}], [{"id": 5, "name": "عطور رجالية"}])
+    res = salla_api.sync_store_maps(_get=g)
+    assert res == {"configured": True, "brands": 1, "categories": 1}
+    assert mqm.load_brand_id_map().get(mqm._brand_key("Dior")) == "12"
+    assert mqm.load_category_catalog().get("عطور رجالية") == "5"
+
+
+def test_sync_store_maps_no_token(monkeypatch) -> None:
+    monkeypatch.delenv("SALLA_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("SALLA_API_TOKEN", raising=False)
+    assert salla_api.sync_store_maps()["configured"] is False
+
+
+def test_synced_brand_resolves_to_payload_id(monkeypatch, tmp_path) -> None:
+    """الاختبار القاطع: ماركة/تصنيف موجودان ⇒ الحمولة تحمل brand_id/category_id رقميين غير صفريين."""
+    import pandas as pd
+    import utils.make_helper as mh
+    from services.export_service import to_new_products_payload
+    _isolate_maps(monkeypatch, tmp_path)
+    monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
+    # لا نداء شبكة عند أي miss
+    monkeypatch.setattr(mh, "_create_brand_via_salla", lambda *a, **k: None)
+    monkeypatch.setattr(mh, "_create_category_via_salla", lambda *a, **k: None)
+    # مزامنة الخرائط من «سلة»
+    salla_api.sync_store_maps(
+        _get=_maps_get([{"id": 12, "name": "Dior"}], [{"id": 5, "name": "عطور رجالية"}]),
+    )
+    df = pd.DataFrame([{"منتج_المنافس": "ديور سوفاج", "سعر_المنافس": 450,
+                        "الماركة": "Dior", "تصنيف_المنتج": "عطور رجالية"}])
+    it = to_new_products_payload(df)[0]
+    assert it["brand_id"] == 12 and it["brand_id"] != 0
+    assert it["category_id"] == 5

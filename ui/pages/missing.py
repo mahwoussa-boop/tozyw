@@ -535,6 +535,24 @@ def _render_catalog_refresh(state: AppState) -> None:
         else:
             st.warning("لم تصل منتجات — تحقّق من التوكن والصلاحيات.")
 
+    # ── مزامنة الماركات/التصنيفات بمعرّفاتها (لحلّ brand_id/category_id) ──
+    st.caption("يزامن ماركات/تصنيفات متجرك بمعرّفاتها من سلة فتُحلّ "
+               "`brand_id`/`category_id` في الحمولة.")
+    if st.button("🔄 مزامنة الماركات/التصنيفات", key="sync_store_maps",
+                 use_container_width=True):
+        with st.spinner("جاري مزامنة الماركات والتصنيفات…"):
+            try:
+                from utils.salla_api import sync_store_maps
+                res = sync_store_maps()
+            except Exception as exc:
+                st.error(f"⚠️ تعذّرت المزامنة: {exc}")
+                return
+        if res.get("brands") or res.get("categories"):
+            st.success(f"✅ تمّت المزامنة: {res['brands']:,} ماركة · "
+                       f"{res['categories']:,} تصنيف بمعرّفاتها")
+        else:
+            st.warning("لم تصل ماركات/تصنيفات — تحقّق من التوكن والصلاحيات.")
+
 
 def _render_review_duplicates() -> None:
     """لوحة «محتمل مكرّر» — تُظهر ما حجبته بوابة منع التكرار كي لا يختفي جديد حقيقي.

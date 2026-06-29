@@ -172,15 +172,11 @@ def _norm_product(item) -> Optional[dict]:
     }
 
 
-def fetch_store_products(
-    per_page: int = 65,
-    max_pages: int = 200,
-    _get=None,
-) -> list:
-    """يسحب كل منتجات المتجر (مطبَّعة لأعمدة الكتالوج) عبر ترقيم الصفحات.
+def _paginate(endpoint: str, per_page: int = 65, max_pages: int = 200, _get=None) -> list:
+    """يكرّر صفحات ``endpoint`` ويُرجع **كل** عناصر ``data`` الخام عبر الترقيم.
 
-    آمن: بلا توكن أو عند أي خطأ ⇒ ``[]`` (لا رفع استثناء). ``_get`` قابل للحقن
-    للاختبار (يحاكي ``requests.get``). يتوقّف عند آخر صفحة أو ``max_pages``.
+    آمن: بلا توكن أو أي خطأ ⇒ ``[]``. ``_get`` قابل للحقن (اختبار). يتوقّف عند
+    آخر صفحة (``currentPage>=totalPages``) أو فراغ ``data`` أو ``max_pages``.
     """
     if not is_configured():
         return []
@@ -190,14 +186,14 @@ def fetch_store_products(
     while page <= max_pages:
         try:
             r = get(
-                f"{_base()}/products", headers=_headers(),
+                f"{_base()}/{endpoint}", headers=_headers(),
                 params={"page": page, "per_page": per_page}, timeout=_TIMEOUT,
             )
         except Exception as e:
-            logger.warning("سحب المنتجات صفحة %d تعذّر: %s", page, e)
+            logger.warning("سحب %s صفحة %d تعذّر: %s", endpoint, page, e)
             break
         if getattr(r, "status_code", 0) != 200:
-            logger.warning("سحب المنتجات رجع HTTP %s", getattr(r, "status_code", "?"))
+            logger.warning("سحب %s رجع HTTP %s", endpoint, getattr(r, "status_code", "?"))
             break
         try:
             body = r.json() or {}
@@ -206,16 +202,30 @@ def fetch_store_products(
         data = body.get("data") or []
         if not data:
             break
-        for it in data:
-            row = _norm_product(it)
-            if row:
-                out.append(row)
+        out.extend(data)
         pag = body.get("pagination") or {}
         cur = int(pag.get("currentPage") or page)
         total = int(pag.get("totalPages") or cur)
         if cur >= total:
             break
         page += 1
+    return out
+
+
+def fetch_store_products(
+    per_page: int = 65,
+    max_pages: int = 200,
+    _get=None,
+) -> list:
+    """يسحب كل منتجات المتجر (مطبَّعة لأعمدة الكتالوج) عبر ترقيم الصفحات.
+
+    آمن: بلا توكن أو عند أي خطأ ⇒ ``[]``. ``_get`` قابل للحقن للاختبار.
+    """
+    out: list = []
+    for it in _paginate("products", per_page=per_page, max_pages=max_pages, _get=_get):
+        row = _norm_product(it)
+        if row:
+            out.append(row)
     logger.info("📦 سُحِب %d منتج من كتالوج المتجر (Salla)", len(out))
     return out
 
@@ -230,6 +240,60 @@ def store_catalog_dataframe(per_page: int = 65, max_pages: int = 200, _get=None)
         return None
     import pandas as pd
     return pd.DataFrame(rows)
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  مزامنة الماركات/التصنيفات بمعرّفاتها من سلة (لحلّ brand_id/category_id)
+# ════════════════════════════════════════════════════════════════════════════
+#  المشكلة: load_brand_id_map/load_category_catalog يقرآن data/*.csv الفارغين،
+#  فتُحلّ الـIDs إلى None وتُحذف من الحمولة. الحل: سحب الماركات/التصنيفات بمعرّفاتها
+#  الحيّة وكتابتها في الخرائط المحلية، فيُحلّ ID لكل منتج باسم ماركة/تصنيف موجود.
+
+def fetch_brands(_get=None) -> list:
+    """يسحب ماركات المتجر بمعرّفاتها: ``[{name, id}]``. آمن: بلا توكن ⇒ ``[]``."""
+    out = []
+    for it in _paginate("brands", _get=_get):
+        if isinstance(it, dict) and str(it.get("name") or "").strip() and it.get("id"):
+            out.append({"name": str(it["name"]).strip(), "id": it["id"]})
+    return out
+
+
+def fetch_categories(_get=None) -> list:
+    """يسحب تصنيفات المتجر بمعرّفاتها: ``[{name, id}]``. آمن: بلا توكن ⇒ ``[]``."""
+    out = []
+    for it in _paginate("categories", _get=_get):
+        if isinstance(it, dict) and str(it.get("name") or "").strip() and it.get("id"):
+            out.append({"name": str(it["name"]).strip(), "id": it["id"]})
+    return out
+
+
+def sync_store_maps(_get=None) -> dict:
+    """يزامن خرائط الماركات/التصنيفات بمعرّفات سلة الحيّة إلى ``data/*.csv``.
+
+    يكتب ``brand_catalog.csv`` (brand_key,brand_name,brand_id) و
+    ``category_catalog.csv`` (category_name,category_id) عبر ``upsert_brand_id``/
+    ``upsert_category_id`` الموجودتين ⇒ بعدها يُحلّ ``brand_id``/``category_id``
+    لكل منتج باسم ماركة/تصنيف موجود في المتجر. يتطلّب توكن.
+
+    يعيد ``{configured, brands, categories}``. آمن: بلا توكن ⇒ أصفار.
+    """
+    if not is_configured():
+        return {"configured": False, "brands": 0, "categories": 0}
+    brands = fetch_brands(_get=_get)
+    cats = fetch_categories(_get=_get)
+    nb = nc = 0
+    try:
+        from utils.missing_queue_manager import upsert_brand_id, upsert_category_id
+        for b in brands:
+            upsert_brand_id(b["name"], b["id"])
+            nb += 1
+        for c in cats:
+            upsert_category_id(c["name"], c["id"])
+            nc += 1
+    except Exception as e:
+        logger.warning("مزامنة خرائط الماركات/التصنيفات تعذّرت: %s", e)
+    logger.info("🔄 مزامنة: %d ماركة + %d تصنيف بمعرّفاتها", nb, nc)
+    return {"configured": True, "brands": nb, "categories": nc}
 
 
 # كاش ذاكرة لكتالوج المتجر (يتفادى إعادة سحب كل المتجر في كل إرسال).
