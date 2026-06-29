@@ -1,0 +1,689 @@
+"""ui/pages/missing.py — مركز عمليات المنتجات المفقودة (Operations Center).
+
+══════════════════════════════════════════════════════════════════════════
+يحوّل صفحة المفقودات من شاشة عرض إلى منصة تحكم متكاملة:
+  • الفرز الذكي: المنتجات المؤكدة (green) في القمة دائماً.
+  • شريط إجراءات جماعية: تحديد → تصدير Excel/CSV أو إرسال Make.com.
+  • بطاقة تفاعلية: checkbox + بطاقة بصرية + تعديل السعر + أزرار فردية.
+  • ربط بالمحرك: MissingProductsOrchestrator يعالج الدفعة بالكامل.
+
+الدوال الخالصة (split_missing, confidence_counts, filter_by_confidence,
+active_missing) تبقى كما هي — قابلة للاختبار بلا Streamlit.
+══════════════════════════════════════════════════════════════════════════
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import pandas as pd
+
+from conf.constants import COL_COMP_LINK, COL_COMP_NAME
+from ui.components.comparison_card import render_missing_card
+from ui.components.page_header import render_page_header, section_accent
+from ui.components.pagination import paginate, render_pagination
+from ui.components.review_panel import render_review_ai_panel
+from ui.components.salla_export import render_salla_export
+from ui.components.card_actions import render_ai_verify
+from ui.components.action_bar import render_action_bar
+from core.enums import ActionType
+from ui.state_manager import AppState
+
+_CONF_COL = "مستوى_الثقة"
+_LEVEL_GREEN = "green"     # مؤكد مفقود
+_LEVEL_REVIEW = "review"   # محتمل (تحت المراجعة)
+_CONF_CHOICES = ("الكل", "مؤكد", "محتمل", "مشكوك")
+
+# روابط غير صالحة: لا يُعتدّ بها كرابط «مُعالَج» (str(NaN)=="nan" لرابط مفقود).
+_JUNK_LINKS = frozenset({"", "nan", "none", "null", "na", "0", "-"})
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  دوال خالصة (Pure Functions — قابلة للاختبار بلا Streamlit)
+# ══════════════════════════════════════════════════════════════════════
+def split_missing(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """يفصل (مؤكد مفقود green، تحت المراجعة review). خالص وقابل للاختبار."""
+    if df is None or df.empty or _CONF_COL not in df.columns:
+        empty = pd.DataFrame()
+        return (df if isinstance(df, pd.DataFrame) else empty), empty
+    level = df[_CONF_COL].astype(str)
+    return df[level == _LEVEL_GREEN], df[level == _LEVEL_REVIEW]
+
+
+def confidence_counts(df: pd.DataFrame) -> tuple[int, int, int]:
+    """عدّ (مؤكد green، محتمل review، مشكوك = أي قيمة أخرى). خالص."""
+    if df is None or df.empty or _CONF_COL not in df.columns:
+        return 0, 0, 0
+    level = df[_CONF_COL].astype(str)
+    confirmed = int((level == _LEVEL_GREEN).sum())
+    potential = int((level == _LEVEL_REVIEW).sum())
+    doubtful = int(len(df) - confirmed - potential)
+    return confirmed, potential, doubtful
+
+
+def filter_by_confidence(df: pd.DataFrame, choice: str = "الكل") -> pd.DataFrame:
+    """يفلتر المفقودات بمستوى الثقة المختار (خالص، آمن من غياب العمود)."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    if choice == "الكل" or _CONF_COL not in df.columns:
+        return df
+    level = df[_CONF_COL].astype(str)
+    if choice == "مؤكد":
+        return df[level == _LEVEL_GREEN]
+    if choice == "محتمل":
+        return df[level == _LEVEL_REVIEW]
+    if choice == "مشكوك":
+        return df[~level.isin([_LEVEL_GREEN, _LEVEL_REVIEW])]
+    return df
+
+
+def active_missing(df: pd.DataFrame, state: AppState) -> pd.DataFrame:
+    """يُسقط المفقودات المُرسَلة (الرابط ∈ processed) أو المخفاة (اسم المنافس). خالص.
+
+    ⇒ تختفي من قائمة المفقودات وتظهر في «تمت المعالجة» (صفحات مرتّبة).
+    """
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    drop = pd.Series(False, index=df.index)
+    if COL_COMP_LINK in df.columns:
+        # حماية: تجاهل الروابط غير الصالحة على الجانبين. str(NaN)=="nan" لرابط
+        # مفقود؛ بدون هذا التصفية يطابق رابطٌ ملوّث ("nan") كلَّ صفّ بلا رابط
+        # فتختفي كل المفقودات. (#bug: 24K مفقود تختفي بسبب "nan" في processed).
+        valid_proc = {
+            str(u).strip() for u in state.processed_missing_urls
+            if str(u).strip().lower() not in _JUNK_LINKS
+        }
+        if valid_proc:
+            links = df[COL_COMP_LINK].astype(str).str.strip()
+            valid_link = ~links.str.lower().isin(_JUNK_LINKS)
+            drop = drop | (links.isin(valid_proc) & valid_link)
+    if COL_COMP_NAME in df.columns:
+        drop = drop | df[COL_COMP_NAME].astype(str).map(state.is_hidden)
+    return df[~drop]
+
+
+def smart_sort(df: pd.DataFrame) -> pd.DataFrame:
+    """فرز ذكي: المؤكدة (green) أولاً، ثم مراجعة، ثم الباقي. داخل كل فئة: الأرخص أولاً."""
+    if df is None or df.empty or _CONF_COL not in df.columns:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    # ترتيب الثقة: green=0 (أولاً)، review=1، أخرى=2
+    df = df.copy()
+    conf = df[_CONF_COL].astype(str)
+    df["_sort_conf"] = conf.map(
+        lambda v: 0 if v == _LEVEL_GREEN else (1 if v == _LEVEL_REVIEW else 2)
+    )
+    # الأرخص أولاً داخل كل فئة
+    price_col = "سعر_المنافس"
+    if price_col in df.columns:
+        df["_sort_price"] = pd.to_numeric(df[price_col], errors="coerce").fillna(9e9)
+        df = df.sort_values(["_sort_conf", "_sort_price"], ascending=[True, True])
+        df = df.drop(columns=["_sort_conf", "_sort_price"])
+    else:
+        df = df.sort_values("_sort_conf")
+        df = df.drop(columns=["_sort_conf"])
+    return df.reset_index(drop=True)
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  HTML شريط التحكم اللاصق + شريط الإجراءات الجماعية
+# ══════════════════════════════════════════════════════════════════════
+def _build_missing_ctrl(n_total: int, confirmed: int, potential: int,
+                        doubtful: int) -> str:
+    """يبني HTML شريط التحكم اللاصق لصفحة المفقودات (إحصائيات الثقة)."""
+    accent = section_accent("missing")
+    return (
+        f'<div class="mhw-ctrl" style="--ac:{accent}">'
+        f'<div class="st-row">'
+        f'<span class="st-i">📊 <b>{n_total:,}</b> مفقود</span>'
+        f'<span class="st-i">✅ <b>{confirmed:,}</b> مؤكد</span>'
+        f'<span class="st-i">⚠️ <b>{potential:,}</b> محتمل</span>'
+        f'<span class="st-i">❓ <b>{doubtful:,}</b> مشكوك</span>'
+        f'</div></div>'
+    )
+
+
+def _build_bulk_bar_css() -> str:
+    """أنماط شريط الإجراءات الجماعية (يُحقن مرّة واحدة)."""
+    return """<style>
+.mhw-bulk-bar{background:linear-gradient(135deg,#1a1a2e,#16213e);
+  border:1px solid #334155;border-radius:14px;padding:14px 18px;
+  margin:8px 0 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.mhw-bulk-count{color:#E2E8F0;font-size:1.1rem;font-weight:700;
+  display:flex;align-items:center;gap:8px}
+.mhw-bulk-count .num{color:#818CF8;font-size:1.4rem;font-weight:900}
+.mhw-bulk-divider{width:1px;height:32px;background:#334155;flex-shrink:0}
+.mhw-card-interactive{display:flex;align-items:stretch;gap:0;
+  margin:8px 0;border-radius:14px;overflow:hidden}
+.mhw-card-check{width:48px;display:flex;align-items:center;justify-content:center;
+  background:#0f172a;border:1px solid #1e293b;border-left:none;flex-shrink:0}
+.mhw-card-body{flex:1;min-width:0}
+.mhw-card-controls{width:220px;display:flex;flex-direction:column;gap:6px;
+  padding:12px;background:#0f172a;border:1px solid #1e293b;border-right:none;
+  justify-content:center;flex-shrink:0}
+@media(max-width:768px){
+  .mhw-card-interactive{flex-direction:column}
+  .mhw-card-check{width:100%;height:36px;border:1px solid #1e293b}
+  .mhw-card-controls{width:100%;border:1px solid #1e293b}
+}
+</style>"""
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  عرض المراجعة (AI)
+# ══════════════════════════════════════════════════════════════════════
+def _render_review(review_df: pd.DataFrame, ai_service: Optional[Any]) -> None:
+    """قسم المراجعة + زرّ تحقّق AI (لا حذف صامت عند فشل AI)."""
+    import streamlit as st
+
+    if review_df.empty:
+        return
+    st.warning(f"⚠️ {len(review_df)} منتجاً بحاجة تأكيد")
+    if st.button("🤖 تحقّق AI من المراجعة", disabled=ai_service is None):
+        st.session_state["_missing_ai_requested"] = True
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  المكونات التفاعلية (الشريط العلوي + البطاقات)
+# ══════════════════════════════════════════════════════════════════════
+def _get_selected_keys(view_df: pd.DataFrame) -> list[int]:
+    """يعيد فهارس المنتجات المحددة من session_state."""
+    import streamlit as st
+    selected = []
+    for idx in view_df.index:
+        if st.session_state.get(f"miss_sel_{idx}", False):
+            selected.append(idx)
+    return selected
+
+
+def _render_bulk_action_bar(
+    view_df: pd.DataFrame, state: AppState, export_service: Optional[Any],
+) -> None:
+    """شريط الإجراءات الجماعية: عداد + تصدير Excel + إرسال Make."""
+    import streamlit as st
+
+    selected = _get_selected_keys(view_df)
+    n_selected = len(selected)
+
+    # حقن CSS
+    if not st.session_state.get("_mhw_bulk_css"):
+        st.markdown(_build_bulk_bar_css(), unsafe_allow_html=True)
+        st.session_state["_mhw_bulk_css"] = True
+
+    # شريط HTML + أزرار Streamlit
+    st.markdown(
+        f'<div class="mhw-bulk-bar">'
+        f'<div class="mhw-bulk-count">'
+        f'<span class="num">{n_selected}</span> منتج محدد'
+        f'</div>'
+        f'<div class="mhw-bulk-divider"></div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    bc1, bc2, bc3 = st.columns([1, 1, 1])
+
+    with bc1:
+        if st.button(
+            f"📦 تجهيز وتنزيل ملف سلة ({n_selected})",
+            disabled=n_selected == 0,
+            key="bulk_salla_btn",
+            use_container_width=True,
+        ):
+            _bulk_export_salla(view_df, selected, state)
+
+    with bc2:
+        if st.button(
+            f"🚀 إرسال الدفعة المحددة إلى Make ({n_selected})",
+            disabled=n_selected == 0,
+            key="bulk_make_btn",
+            use_container_width=True,
+        ):
+            _bulk_send_make(view_df, selected, state)
+
+    with bc3:
+        if st.button(
+            "☑️ تحديد/إلغاء الكل",
+            key="bulk_toggle_all",
+            use_container_width=True,
+        ):
+            # toggle: إذا كل الحالي محدد → ألغِ الكل، وإلا حدد الكل
+            all_selected = all(
+                st.session_state.get(f"miss_sel_{idx}", False)
+                for idx in view_df.index
+            )
+            for idx in view_df.index:
+                st.session_state[f"miss_sel_{idx}"] = not all_selected
+            st.rerun()
+
+
+def _bulk_export_salla(
+    view_df: pd.DataFrame, selected: list[int], state: AppState,
+) -> None:
+    """تصدير المحددة إلى ملف سلة عبر المحرك التنفيذي."""
+    import streamlit as st
+
+    selected_df = view_df.loc[selected].copy()
+    # تحديث الأسعار المعدلة يدوياً
+    _apply_price_overrides(selected_df)
+
+    with st.spinner("⏳ جاري تجهيز ملف سلة (المحرك التنفيذي يعمل)…"):
+        try:
+            from services.missing_orchestrator import MissingProductsOrchestrator
+            orch = MissingProductsOrchestrator(
+                our_catalog_df=getattr(state, "our_catalog", None),
+                enrich_with_ai=False,  # سريع — بدون API
+            )
+            report = orch.process_dataframe(
+                selected_df, export_target="salla",
+            )
+        except Exception as exc:
+            st.error(f"❌ فشل التجهيز: {exc}")
+            return
+
+    if report.export_result.get("success") and report.export_result.get("csv_bytes"):
+        csv_bytes = report.export_result["csv_bytes"]
+        st.session_state["_bulk_salla_data"] = csv_bytes
+        st.session_state["_bulk_salla_count"] = report.exported_count
+        st.success(
+            f"✅ جاهز: {report.exported_count} منتج | "
+            f"مستبعد: {report.skipped_not_green + report.gate_rejected}"
+        )
+    else:
+        errors = report.errors or [report.export_result.get("message", "خطأ غير معروف")]
+        st.warning(f"⚠️ {errors[0]}")
+
+    # عرض زر التنزيل إذا جاهز
+    salla_data = st.session_state.get("_bulk_salla_data")
+    if salla_data:
+        st.download_button(
+            f"⬇️ تنزيل ملف سلة ({st.session_state.get('_bulk_salla_count', 0)} منتج)",
+            salla_data, "missing_salla_export.csv", mime="text/csv",
+            key="bulk_salla_dl", use_container_width=True,
+        )
+
+
+def _bulk_send_make(
+    view_df: pd.DataFrame, selected: list[int], state: AppState,
+) -> None:
+    """إرسال المحددة عبر Make.com عبر المحرك التنفيذي."""
+    import streamlit as st
+
+    selected_df = view_df.loc[selected].copy()
+    _apply_price_overrides(selected_df)
+
+    with st.spinner("🚀 جاري الإرسال إلى Make.com…"):
+        try:
+            from services.missing_orchestrator import MissingProductsOrchestrator
+            orch = MissingProductsOrchestrator(
+                our_catalog_df=getattr(state, "our_catalog", None),
+                enrich_with_ai=False,
+            )
+            report = orch.process_dataframe(
+                selected_df, export_target="make",
+            )
+        except Exception as exc:
+            st.error(f"❌ فشل الإرسال: {exc}")
+            return
+
+    if report.export_result.get("success"):
+        sent = report.export_result.get("sent", report.exported_count)
+        st.success(f"✅ تم إرسال {sent} منتج إلى Make.com")
+        # تعليم المُرسلة كمعالَجة
+        for idx in selected:
+            row = view_df.loc[idx]
+            link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
+            if link:
+                state.mark_missing_processed(link)
+        state.persist_results()
+    else:
+        msg = report.export_result.get("message", "خطأ غير معروف")
+        st.error(f"❌ {msg}")
+
+
+def _apply_price_overrides(df: pd.DataFrame) -> None:
+    """يطبّق الأسعار المعدلة يدوياً من session_state على DataFrame."""
+    import streamlit as st
+    for idx in df.index:
+        override_key = f"miss_price_{idx}"
+        if override_key in st.session_state:
+            new_price = st.session_state[override_key]
+            if new_price and float(new_price) > 0:
+                df.at[idx, "سعر_المنافس"] = float(new_price)
+                if "السعر_المقترح" in df.columns:
+                    df.at[idx, "السعر_المقترح"] = float(new_price)
+
+
+def _render_interactive_card(
+    row: Any, idx: int, state: AppState,
+    export_service: Optional[Any], ai_service: Optional[Any],
+) -> None:
+    """بطاقة تفاعلية: البطاقة البصرية في الأعلى، وشريط التحكم أسفلها."""
+    import streamlit as st
+
+    # ── صف 1: Checkbox + البطاقة البصرية (عرض كامل) ──
+    col_check, col_card = st.columns([0.4, 9.6])
+
+    with col_check:
+        st.write("")  # محاذاة رأسية
+        st.checkbox(
+            "تحديد",
+            key=f"miss_sel_{idx}",
+            label_visibility="collapsed",
+        )
+
+    with col_card:
+        render_missing_card(row)
+
+    # ── صف 2: أدوات التحكم أسفل البطاقة ──
+    comp_price = 0.0
+    try:
+        comp_price = float(
+            row.get("سعر_المنافس", 0) if hasattr(row, "get") else 0,
+        )
+    except (TypeError, ValueError):
+        pass
+    suggested = max(comp_price - 1, 0) if comp_price > 0 else 0
+
+    c_price, c_send, c_verify, c_hide = st.columns([2, 3, 2, 1.5])
+
+    with c_price:
+        st.number_input(
+            "💰 السعر (ر.س)",
+            min_value=0.0,
+            value=float(suggested),
+            step=1.0,
+            key=f"miss_price_{idx}",
+            help="السعر المقترح = سعر المنافس − 1. عدّل حسب الحاجة.",
+        )
+
+    with c_send:
+        link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
+        processed = link in state.processed_missing_urls if link else False
+
+        if processed:
+            st.button("✅ تم الإرسال", key=f"qs_{idx}", disabled=True,
+                       use_container_width=True)
+        elif st.button("🚀 تجهيز وإرسال Make", key=f"qs_{idx}",
+                        use_container_width=True):
+            _enrich_and_send_single(row, idx, state, export_service)
+
+    with c_verify:
+        render_ai_verify(row, ai_service, key=f"missing_{idx}")
+
+    with c_hide:
+        if st.button("❌", key=f"miss_hide_{idx}", use_container_width=True,
+                      help="تجاهل / إخفاء هذا المنتج"):
+            name = str(
+                row.get(COL_COMP_NAME, "") if hasattr(row, "get") else "",
+            )
+            if name:
+                state.hide(name)
+                state.log_action(
+                    key=name, name=name, action="تجاهل/إخفاء",
+                    detail="أُزيل من المفقودات", kind="hidden",
+                )
+                state.persist_results()
+                st.rerun()
+
+
+def _enrich_and_send_single(
+    row: Any, idx: int, state: AppState,
+    export_service: Optional[Any],
+) -> None:
+    """يُثري المنتج تلقائياً (كشط + وصف + ماركة) ثم يرسله إلى Make.com."""
+    import streamlit as st
+    import os
+
+    pname = str(row.get(COL_COMP_NAME, "") if hasattr(row, "get") else "")
+
+    # قراءة السعر المعدّل يدوياً
+    override_key = f"miss_price_{idx}"
+    price_val = st.session_state.get(override_key)
+    if price_val and float(price_val) > 0:
+        price = float(price_val)
+    else:
+        try:
+            price = float(row.get("سعر_المنافس", 0) if hasattr(row, "get") else 0)
+        except (TypeError, ValueError):
+            price = 0.0
+
+    if price <= 0:
+        st.warning("⚠️ السعر غير صالح — عدّل السعر أولاً")
+        return
+
+    webhook = os.environ.get("WEBHOOK_NEW_PRODUCTS", "")
+    if not webhook:
+        st.error("⚠️ رابط Webhook غير مهيّأ (.env)")
+        return
+
+    with st.spinner(f"⏳ تجهيز «{pname[:40]}» (إثراء + وصف + إرسال)…"):
+        try:
+            from services.missing_orchestrator import MissingProductsOrchestrator
+
+            # تحضير DataFrame بصف واحد مع السعر المعدّل
+            single_df = pd.DataFrame([row.to_dict() if hasattr(row, "to_dict") else dict(row)])
+            single_df["سعر_المنافس"] = price
+            if "السعر_المقترح" in single_df.columns:
+                single_df["السعر_المقترح"] = price
+
+            orch = MissingProductsOrchestrator(
+                our_catalog_df=getattr(state, "our_catalog", None),
+                enrich_with_ai=True,  # ← إثراء كامل (Fragrantica + وصف AI)
+            )
+            report = orch.process_dataframe(single_df, export_target="make")
+
+        except Exception as exc:
+            st.error(f"❌ فشل التجهيز: {exc}")
+            return
+
+    if report.export_result.get("success"):
+        st.success(f"✅ تم تجهيز وإرسال «{pname[:40]}» بسعر {price:,.0f} ر.س")
+
+        # تعليم كمعالَج
+        link = str(row.get(COL_COMP_LINK, "") if hasattr(row, "get") else "")
+        if link:
+            state.mark_missing_processed(link)
+            state.log_action(
+                key=link, name=pname, action="تجهيز وإرسال (مفقود)",
+                detail=f"إثراء تلقائي + إرسال بسعر {price:,.0f} ر.س ← Make",
+                kind="missing",
+            )
+            state.persist_results()
+        st.rerun()
+    else:
+        errors = report.errors or []
+        msg = report.export_result.get("message", "خطأ غير معروف")
+        if errors:
+            st.error(f"❌ {errors[0]}")
+        else:
+            st.error(f"❌ {msg}")
+
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  نقطة الدخول الرئيسية
+# ══════════════════════════════════════════════════════════════════════
+def _render_catalog_refresh(state: AppState) -> None:
+    """زرّ «🔄 تحديث الكتالوج» — يسحب منتجات المتجر الحيّة من سلة (force) ويُسنِدها
+    لـ ``state.our_catalog`` فيُطرّي فهرس منع التكرار. آمن: بلا توكن يعرض تلميحاً.
+    """
+    import streamlit as st
+
+    try:
+        from utils.salla_api import is_configured
+        configured = is_configured()
+    except Exception:
+        configured = False
+
+    if not configured:
+        st.caption("⚠️ ضع `SALLA_ACCESS_TOKEN` في `.env` لسحب كتالوج متجرك تلقائياً.")
+        return
+
+    st.caption("يسحب منتجات متجرك الحيّة من سلة لتحديث فهرس منع التكرار (كاش ساعة).")
+    if st.button("🔄 تحديث الكتالوج من المتجر", key="refresh_catalog",
+                 use_container_width=True):
+        with st.spinner("جاري سحب كتالوج المتجر من سلة…"):
+            try:
+                from utils.salla_api import get_store_catalog_df
+                df = get_store_catalog_df(force=True)
+            except Exception as exc:
+                st.error(f"⚠️ تعذّر السحب: {exc}")
+                return
+        if df is not None and not df.empty:
+            state.our_catalog = df
+            st.success(f"✅ حُدّث الكتالوج: {len(df):,} منتج من متجرك")
+        else:
+            st.warning("لم تصل منتجات — تحقّق من التوكن والصلاحيات.")
+
+
+def _render_review_duplicates() -> None:
+    """لوحة «محتمل مكرّر» — تُظهر ما حجبته بوابة منع التكرار كي لا يختفي جديد حقيقي.
+
+    لكل عنصر: «جديد فعلاً» (⇒ ready_to_send) أو «مكرر» (⇒ يُزال). تظهر فقط عند
+    وجود محجوزات. آمنة: أي خطأ لا يكسر الصفحة.
+    """
+    import streamlit as st
+
+    try:
+        from utils.missing_queue_manager import (
+            get_review_duplicate_products,
+            approve_review_duplicate,
+            dismiss_review_duplicate,
+        )
+        items = get_review_duplicate_products()
+    except Exception:
+        return
+    if not items:
+        return
+
+    with st.expander(f"🛡️ محتمل مكرّر — بانتظار مراجعتك ({len(items)})", expanded=False):
+        st.caption(
+            "احتجزت البوابة هذه المنتجات لتشابهها العالي مع كتالوجك (منعاً للتكرار) "
+            "ولم تُرسَل. راجِعها: «جديد فعلاً» يُرسله، «مكرر» يُزيله."
+        )
+        for it in items[:50]:
+            pkey   = str(it.get("product_key", "")).strip()
+            name   = str(it.get("product_name", "")).strip()
+            brand  = str(it.get("brand_name", "")).strip()
+            reason = str(it.get("dup_reason", "")).strip()
+            if not pkey:
+                continue
+            c1, c2, c3 = st.columns([6, 2, 2])
+            label = f"**{name}**" + (f" — {brand}" if brand else "")
+            if reason:
+                label += (f"<br><span style='color:#8a8a8a;font-size:12px'>"
+                          f"السبب: {reason}</span>")
+            c1.markdown(label, unsafe_allow_html=True)
+            if c2.button("✅ جديد فعلاً", key=f"rvd_ok_{pkey}", use_container_width=True):
+                approve_review_duplicate([pkey])
+                st.rerun()
+            if c3.button("🗑️ مكرر", key=f"rvd_no_{pkey}", use_container_width=True):
+                dismiss_review_duplicate([pkey])
+                st.rerun()
+
+
+def render(
+    state: AppState,
+    missing_df: pd.DataFrame,
+    *,
+    ai_service: Optional[Any] = None,
+    export_service: Optional[Any] = None,
+) -> None:
+    """يعرض مركز عمليات المفقودات (شريط لاصق + إجراءات جماعية + بطاقات تفاعلية)."""
+    import streamlit as st
+
+    n_total = 0 if missing_df is None else len(missing_df)
+    render_page_header("منتجات مفقودة", section="missing", count=n_total)
+    if missing_df is None or missing_df.empty:
+        if state.analysis_results is None:
+            st.info("📋 لم تُجرِ تحليلاً بعد — اذهب إلى «📊 لوحة التحكم»، "
+                    "ارفع كتالوجك، ثم اضغط «🚀 ابدأ التحليل».")
+        else:
+            st.info("لا منتجات مفقودة")
+        return
+
+    # ── شريط التحكم اللاصق (إحصائيات الثقة — زجاجي) ──
+    confirmed, potential, doubtful = confidence_counts(missing_df)
+    st.markdown(
+        _build_missing_ctrl(n_total, confirmed, potential, doubtful),
+        unsafe_allow_html=True,
+    )
+
+    # ── لوحة «محتمل مكرّر» (ما حجبته بوابة منع التكرار — يظهر للمراجعة) ──
+    _render_review_duplicates()
+
+    # ── صف الفلاتر المدمج (ثقة + تصدير + أدوات AI) ──
+    fc1, fc2 = st.columns([3, 2])
+    choice = fc1.selectbox(
+        "🎯 مستوى الثقة", _CONF_CHOICES, key="missing_conf",
+        index=1,  # افتراضي: مؤكد — يمنع ظهور غير المؤكدة
+    )
+
+    # ── أدوات متقدمة في popover (AI + تصدير) ──
+    with fc2.popover("🛠️ أدوات متقدمة"):
+        # ── تحديث الكتالوج من المتجر (Salla API) — لتطرية فهرس منع التكرار ──
+        st.markdown("##### 🔄 تحديث الكتالوج")
+        _render_catalog_refresh(state)
+        st.divider()
+
+        # تصدير سلة
+        st.markdown("##### 📥 تصدير سلة")
+        st.caption(
+            "يصدّر المفقودات المعروضة حسب فلتر الثقة إلى ملف CSV بقالب سلة "
+            "(40 عمود + صفّ بيانات المنتج). فعّل «مؤكد» لتصدير المؤكَّدة فقط."
+        )
+        view_df_export = active_missing(
+            filter_by_confidence(missing_df, choice), state,
+        )
+        render_salla_export(view_df_export, state.our_catalog)
+
+    # ── لوحة AI (مطوية افتراضياً) ──
+    _, review_df = split_missing(missing_df)
+    _render_review(review_df, ai_service)
+    from conf.constants import DATA_DIR
+    render_review_ai_panel(missing_df, DATA_DIR, ai_service=ai_service)
+
+    # ── فلترة + فرز ذكي (green في القمة) ──
+    view_df = smart_sort(
+        active_missing(filter_by_confidence(missing_df, choice), state)
+    )
+
+    if view_df.empty:
+        st.info("لا منتجات مطابقة للفلتر المختار.")
+        return
+
+    # ── شريط الإجراءات الجماعية ──
+    _render_bulk_action_bar(view_df, state, export_service)
+
+    # عرض زر تنزيل سلة إذا جاهز (من عملية سابقة)
+    salla_data = st.session_state.get("_bulk_salla_data")
+    if salla_data:
+        st.download_button(
+            f"⬇️ تنزيل ملف سلة ({st.session_state.get('_bulk_salla_count', 0)} منتج)",
+            salla_data, "missing_salla_export.csv", mime="text/csv",
+            key="bulk_salla_dl_top", use_container_width=True,
+        )
+
+    # ── البطاقات التفاعلية ──
+    page = int(st.session_state.get("missing_page", 1))
+    view = paginate(view_df, page, per_page=12)
+    st.caption(f"{view.caption} (من {len(missing_df)})")
+
+    for _, (original_idx, row) in enumerate(view.items.iterrows()):
+        _render_interactive_card(
+            row, original_idx, state, export_service, ai_service,
+        )
+        st.write("")
+
+    render_pagination(view, "missing")
+
+    # ── شريط الإجراء العام (تجاهل الكل) ──
+    action = render_action_bar(
+        view.items, COL_COMP_NAME, "missing", section_df=view_df,
+    )
+    if action.action is ActionType.HIDE:
+        for name in action.keys:
+            state.hide(name)
+            state.log_action(key=name, name=name, action="تجاهل/إخفاء",
+                             detail="أُزيل من المفقودات", kind="hidden")
+        state.persist_results()

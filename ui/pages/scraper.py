@@ -1,0 +1,182 @@
+"""ui/pages/scraper.py — 🕷️ كشط المنافسين (إدارة + كشط + ما تم كشطه، غلاف رفيع).
+
+يعرض المتاجر المُعرَّفة مع **عدد ما كُشط منها وآخر تاريخ كشط**، ويتيح إضافة/حذف
+متجر، كشط متجر مفرد، و**كشط الكل** بزرّ واحد. كل المنطق في `ScraperService`.
+"""
+from __future__ import annotations
+
+from services.scraper_service import Competitor, ScraperService
+from ui.state_manager import AppState
+
+
+def _fmt_date(value: str) -> str:
+    """تنسيق تاريخ مختصر (YYYY-MM-DD HH:MM) أو «—»."""
+    return (value or "")[:16] or "—"
+
+
+def _render_add(scraper: ScraperService) -> None:
+    """نموذج إضافة متجر منافس جديد."""
+    import streamlit as st
+
+    with st.popover("➕ إضافة متجر منافس"):
+        st.caption("الصق رابط المتجر من محلي، مثل:")
+        st.code("https://mahally.com/stores/216339537/")
+        url = st.text_input("رابط محلي", key="sc_new_url")
+        name = st.text_input("اسم المتجر", key="sc_new_name")
+        if st.button("✅ إضافة", key="sc_add"):
+            try:
+                comp = scraper.add_competitor(name, url)
+                st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
+            except Exception as exc:
+                st.error(str(exc))
+
+
+def _remove_cb(scraper: ScraperService, store_id: int) -> None:
+    scraper.remove_competitor(store_id)
+
+
+def _render_summary(st: object, stats: dict[str, dict]) -> None:
+    """ملخّص ما تم كشطه: إجمالي المنتجات + عدد المتاجر + آخر كشط (HTML مدمج لاصق)."""
+    from ui.components.page_header import section_accent
+    total = sum(int(v.get("count", 0)) for v in stats.values())
+    last = max((v.get("last", "") for v in stats.values() if v.get("last")), default="")
+    accent = section_accent("scraper")
+    st.markdown(
+        f'<div class="mhw-ctrl" style="--ac:{accent}">'
+        f'<div class="st-row">'
+        f'<span class="st-i">📦 <b>{total:,}</b> منتج مكشوط</span>'
+        f'<span class="st-i">🏪 <b>{len(stats):,}</b> متجر</span>'
+        f'<span class="st-i">🕐 آخر كشط <b>{_fmt_date(last)}</b></span>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_scrape_all(st: object, scraper: ScraperService,
+                       competitors: list[Competitor]) -> None:
+    """زرّ «كشط الكل» مع شريط تقدّم حيّ (يكشط المتاجر التي لها معرّف فقط)."""
+    scrapable = [c for c in competitors if c.mahally_store_id]
+    if not scrapable:
+        return
+    if st.button(f"🚀 كشط الكل ({len(scrapable)} متجر)", type="primary",
+                 width="stretch"):
+        bar = st.progress(0, text="بدء الكشط…")
+
+        def _cb(i: int, n: int, name: str) -> None:
+            bar.progress(min(int(i / max(n, 1) * 100), 100),
+                         text=f"كشط «{name}» ({i + 1}/{n})…")
+
+        with st.spinner("جارٍ كشط كل المتاجر…"):
+            try:
+                results = scraper.scrape_all(_cb)
+                bar.progress(100, text="اكتمل")
+                saved = sum(v for v in results.values() if v > 0)
+                failed = sum(1 for v in results.values() if v < 0)
+                st.success(f"✅ حُفظ {saved:,} منتجاً · {failed} متجراً تعذّر كشطه")
+            except Exception as exc:
+                st.error(f"تعذّر الكشط: {exc}")
+
+
+def _render_row(scraper: ScraperService, comp: Competitor, idx: int,
+                stat: dict) -> None:
+    """سطر متجر واحد: ما كُشط منه + آخر تاريخ + كشط + حذف."""
+    import streamlit as st
+
+    has_id = bool(comp.mahally_store_id)
+    col1, col2, col3 = st.columns([4, 1, 1])
+    label = f"🏪 **{comp.name}**"
+    if has_id:
+        label += f" · `#{comp.mahally_store_id}`"
+    # رابط متجر المنافس الأصلي (إن توفّر) — وصول مباشر لمتجره.
+    store_url = (comp.store_url or "").strip()
+    if store_url.lower().startswith(("http://", "https://")):
+        label += f" · [🔗 المتجر]({store_url})"
+    col1.markdown(label)
+    count = int(stat.get("count", 0))
+    if count:
+        col1.caption(f"📦 {count:,} منتج · 🕐 آخر كشط {_fmt_date(stat.get('last', ''))}")
+    else:
+        col1.caption("⚪ لم يُكشط بعد")
+
+    if col2.button("🔄 كشط", key=f"sc_run_{idx}", disabled=not has_id):
+        with st.spinner(f"جارٍ كشط «{comp.name}»…"):
+            try:
+                saved = scraper.scrape_and_save(comp.mahally_store_id, comp.name)
+                run = scraper.last_scrape_run(comp.name)
+                if run:
+                    new_n = int(run.get("new_count", 0) or 0)
+                    oos_n = int(run.get("oos_count", 0) or 0)
+                    total_n = int(run.get("total_seen", saved) or saved)
+                    updated_n = max(total_n - new_n, 0)
+                    st.success(
+                        f"✅ «{comp.name}»: 🆕 {new_n:,} جديد · "
+                        f"🔄 {updated_n:,} محدّث · 🔴 {oos_n:,} نفذت"
+                    )
+                else:
+                    st.success(f"✅ حُفظ {saved:,} منتجاً من «{comp.name}»")
+            except Exception as exc:
+                st.error(f"تعذّر الكشط: {exc}")
+    col3.button("🗑️", key=f"sc_rm_{idx}", disabled=not has_id,
+                on_click=_remove_cb, args=(scraper, comp.mahally_store_id))
+
+
+def _render_unlinked(st: object, unlinked: list[dict]) -> None:
+    """قسم المنافسين بلا معرّف محلي (يحتاجون رابط mahally للكشط) — بلون كهرماني مميّز."""
+    if not unlinked:
+        return
+    st.markdown(
+        f'<div style="margin:10px 0 4px;color:#F59E0B;font-weight:800;'
+        f'font-family:Tajawal,sans-serif;direction:rtl">'
+        f'⚠️ {len(unlinked)} منافس بلا معرّف محلي — يحتاجون رابط mahally للكشط الآلي'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+    rows = ""
+    for e in unlinked:
+        name = (e.get("name") or "").strip() or "منافس"
+        url = (e.get("store_url") or "").strip()
+        link = (
+            f'<a href="{url}" target="_blank" rel="noopener" '
+            f'style="color:#F59E0B;text-decoration:none">🔗 {url}</a>'
+            if url.lower().startswith(("http://", "https://")) else ""
+        )
+        rows += (
+            f'<div style="display:flex;align-items:center;gap:10px;'
+            f'background:#F59E0B14;border:1px solid #F59E0B40;'
+            f'border-right:3px solid #F59E0B;border-radius:9px;'
+            f'padding:7px 12px;margin:5px 0;direction:rtl">'
+            f'<span style="color:#E2E8F0;font-weight:700;flex:1">🏪 {name}</span>'
+            f'<span style="font-size:.82rem">{link}</span>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div style="font-family:Tajawal,sans-serif">{rows}</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption("لتفعيل الكشط الآلي لهذه المتاجر: أضِف رابط mahally.com/stores/ID لكلٍّ منها عبر «➕ إضافة متجر منافس».")
+
+
+def render(state: AppState, scraper: ScraperService) -> None:
+    """يعرض صفحة كشط المنافسين كاملة (ملخّص + كشط الكل + متاجر بما كُشط منها)."""
+    import streamlit as st
+
+    from ui.components.page_header import render_page_header
+
+    competitors = scraper.list_competitors()
+    render_page_header("كشط المنافسين", section="scraper", count=len(competitors))
+    stats = scraper.scraped_stats()
+    if stats:
+        _render_summary(st, stats)
+    col_add, col_all = st.columns([1, 2])
+    with col_add:
+        _render_add(scraper)
+    with col_all:
+        _render_scrape_all(st, scraper, competitors)
+    st.divider()
+    if not competitors:
+        st.info("لا متاجر مُعرَّفة بمعرّف محلي — أضِف متجراً عبر الزر أعلاه")
+    for idx, comp in enumerate(competitors):
+        _render_row(scraper, comp, idx, stats.get(comp.name, {}))
+
+    # ── المنافسون بلا معرّف محلي (مميَّزون بلون كهرماني) ──
+    _render_unlinked(st, scraper.list_unlinked())

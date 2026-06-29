@@ -1,0 +1,223 @@
+"""ui/state_manager.py — مدير حالة موحّد ومُنمَّط (بديل st.session_state الفوضوي).
+
+يغلّف ``st.session_state`` خلف ``AppState`` مُنمّط + ``StateStore`` قابل للحقن،
+فتُختبر منطق الحالة بقاموس عادي دون تشغيل Streamlit.
+
+#PRESERVED_LOGIC: المفاتيح الثابتة للحذف الناعم بصيغة ``softdel_{اسم}``
+(app.py soft-delete) — تبقى مستقرّة لإتاحة التراجع.
+"""
+from __future__ import annotations
+
+import os
+import pickle
+from dataclasses import dataclass, field
+from typing import Any, Optional, Protocol
+
+import pandas as pd
+
+from conf.constants import DATA_DIR
+
+_STATE_KEY = "_app_state_v2"
+# لقطة قرصية دائمة لنتائج التحليل الثقيلة (تنجو من إعادة تشغيل الخادم/الجلسة).
+_SNAPSHOT_PATH = DATA_DIR / "ui_session.pkl"
+
+# رموز روابط غير صالحة: لا تُعدّ «رابط منتج مُعالَج». str(NaN)=="nan" لرابط مفقود،
+# ولو دخلت المجموعة لطابقت كل صفّ بلا رابط فأخفت كل المفقودات.
+_JUNK_LINK_TOKENS = frozenset({"", "nan", "none", "null", "na", "0", "-"})
+
+
+def stable_key(product_name: str) -> str:
+    """مفتاح حذف ناعم مستقرّ لمنتج. #PRESERVED_LOGIC softdel_{product_name}."""
+    return f"softdel_{str(product_name).strip()}"
+
+
+class StateStore(Protocol):
+    """واجهة مخزن حالة (get/set/contains)."""
+
+    def get(self, key: str, default: Any = None) -> Any: ...
+    def set(self, key: str, value: Any) -> None: ...
+
+
+class DictStore:
+    """مخزن قاموسي للاختبار (بلا Streamlit)."""
+
+    def __init__(self, data: Optional[dict[str, Any]] = None) -> None:
+        self._data: dict[str, Any] = data if data is not None else {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self._data[key] = value
+
+
+class StreamlitStore:
+    """مخزن يغلّف ``st.session_state`` (استيراد كسول)."""
+
+    def __init__(self) -> None:
+        import streamlit as st
+
+        self._ss = st.session_state
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._ss.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self._ss[key] = value
+
+
+@dataclass
+class AppState:
+    """حالة التطبيق المُنمّطة. تُحمَّل/تُحفَظ عبر ``StateStore``."""
+
+    our_catalog: Optional[pd.DataFrame] = None
+    competitor_catalogs: dict[str, pd.DataFrame] = field(default_factory=dict)
+    analysis_results: Optional[Any] = None
+    job_id: Optional[str] = None
+    is_analysis_running: bool = False
+    hidden_products: set[str] = field(default_factory=set)
+    processed_price_skus: set[str] = field(default_factory=set)
+    processed_missing_urls: set[str] = field(default_factory=set)
+    # سجلّ شفّاف لكل إجراء منفّذ (لعرض «تمت المعالجة» مع تفصيل التعديل).
+    processed_log: list[dict] = field(default_factory=list)
+    current_page: str = "dashboard"
+    # نتائج التحليل الجاهزة للعرض (يملؤها الموجّه بعد run_analysis).
+    sections: dict[str, Any] = field(default_factory=dict)
+    missing_df: Optional[pd.DataFrame] = None
+
+    # ── الحذف الناعم (مفاتيح مستقرّة) ──
+    def hide(self, product_name: str) -> None:
+        self.hidden_products.add(stable_key(product_name))
+
+    def unhide(self, product_name: str) -> None:
+        self.hidden_products.discard(stable_key(product_name))
+
+    def is_hidden(self, product_name: str) -> bool:
+        return stable_key(product_name) in self.hidden_products
+
+    # ── تتبّع المعالجة ──
+    def mark_price_processed(self, sku: str) -> None:
+        self.processed_price_skus.add(str(sku).strip())
+
+    def mark_missing_processed(self, url: str) -> None:
+        # حماية: لا تُخزّن روابط فارغة/غير صالحة ("nan"/"none"/"") — وإلا تطابق
+        # active_missing كلَّ صف بلا رابط (str(NaN)=="nan") فتختفي كل المفقودات.
+        u = str(url).strip()
+        if u.lower() in _JUNK_LINK_TOKENS:
+            return
+        self.processed_missing_urls.add(u)
+
+    def is_price_processed(self, sku: str) -> bool:
+        return str(sku).strip() in self.processed_price_skus
+
+    # ── سجلّ الإجراءات (لصفحة «تمت المعالجة» مع تفصيل التعديل) ──
+    def log_action(
+        self, *, key: str, name: str, action: str, detail: str = "", kind: str = "",
+        row_data: dict | None = None,
+    ) -> None:
+        """يسجّل إجراءً منفّذاً على منتج (أحدث أولاً، بلا تكرار لنفس المفتاح+الإجراء).
+
+        ``kind`` ∈ {price, missing, hidden} يحدّد كيفية التراجع. لا انهيار على قيمة فارغة.
+        ``row_data`` بيانات بصرية اختيارية: {image, price, brand, section, comp_name, comp_price}.
+        """
+        from datetime import datetime
+
+        normalized_key = str(key).strip()
+        self.processed_log = [
+            entry for entry in self.processed_log
+            if not (entry.get("key") == normalized_key and entry.get("action") == action)
+        ]
+        entry: dict = {
+            "key": normalized_key, "name": str(name).strip(), "action": str(action),
+            "detail": str(detail), "kind": str(kind),
+            "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+        if row_data and isinstance(row_data, dict):
+            entry["row_data"] = row_data
+        self.processed_log.insert(0, entry)
+
+    def remove_log(self, key: str) -> None:
+        """يحذف كل سجلّات مفتاح (يُستخدم عند التراجع)."""
+        normalized_key = str(key).strip()
+        self.processed_log = [
+            entry for entry in self.processed_log if entry.get("key") != normalized_key
+        ]
+
+    # ── الحفظ الدائم على القرص (يَنجو من إعادة التشغيل) ──
+    def persist_results(self) -> bool:
+        """يحفظ نتائج التحليل الثقيلة على القرص: كتالوج + أقسام + مفقودات + نتيجة.
+
+        كتابة ذرّية (ملف مؤقت ثم استبدال). يُستدعى مرة بعد كل تحليل ناجح فقط
+        (لا في كل تفاعل) كي لا يُبطئ الواجهة. يُرجع True عند نجاح الكتابة.
+        """
+        if not self.sections:
+            return False
+        snapshot = {
+            "our_catalog": self.our_catalog,
+            "sections": self.sections,
+            "missing_df": self.missing_df,
+            "analysis_results": self.analysis_results,
+            "processed_price_skus": self.processed_price_skus,
+            "processed_missing_urls": self.processed_missing_urls,
+            "hidden_products": self.hidden_products,
+            "processed_log": self.processed_log,
+        }
+        tmp = f"{_SNAPSHOT_PATH}.tmp"
+        try:
+            os.makedirs(os.path.dirname(_SNAPSHOT_PATH), exist_ok=True)
+            with open(tmp, "wb") as handle:
+                pickle.dump(snapshot, handle, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, _SNAPSHOT_PATH)
+            return True
+        except Exception:
+            return False
+
+    def restore_results(self) -> bool:
+        """يستعيد آخر نتائج محفوظة من القرص إن خلت الجلسة منها. يُرجع True عند الاستعادة."""
+        if self.sections or not os.path.exists(_SNAPSHOT_PATH):
+            return False
+        try:
+            with open(_SNAPSHOT_PATH, "rb") as handle:
+                snap = pickle.load(handle)
+        except Exception:
+            return False
+        if not isinstance(snap, dict) or not snap.get("sections"):
+            return False
+        self.our_catalog = snap.get("our_catalog")
+        self.sections = snap.get("sections") or {}
+        self.missing_df = snap.get("missing_df")
+        self.analysis_results = snap.get("analysis_results")
+        self.processed_price_skus = set(snap.get("processed_price_skus") or set())
+        self.processed_missing_urls = {
+            str(u).strip() for u in (snap.get("processed_missing_urls") or set())
+            if str(u).strip().lower() not in _JUNK_LINK_TOKENS
+        }
+        self.hidden_products = set(snap.get("hidden_products") or set())
+        self.processed_log = list(snap.get("processed_log") or [])
+        return True
+
+    def save(self, store: StateStore) -> None:
+        """يحفظ الحالة في المخزن (مفتاح واحد يحمل الكائن)."""
+        store.set(_STATE_KEY, self)
+
+    @classmethod
+    def load(cls, store: StateStore) -> "AppState":
+        """يحمّل الحالة أو ينشئ جديدة مع تطبيع الأنواع."""
+        existing = store.get(_STATE_KEY)
+        if isinstance(existing, cls):
+            existing._normalize()
+            return existing
+        state = cls()
+        state.save(store)
+        return state
+
+    def _normalize(self) -> None:
+        """يضمن أنواع المجموعات (حماية من حالة قديمة تالفة)."""
+        self.hidden_products = set(self.hidden_products or set())
+        self.processed_price_skus = set(self.processed_price_skus or set())
+        # تنظيف الروابط الملوّثة من حالة قديمة ("nan"/""/...) — تُخفي كل المفقودات.
+        self.processed_missing_urls = {
+            str(u).strip() for u in (self.processed_missing_urls or set())
+            if str(u).strip().lower() not in _JUNK_LINK_TOKENS
+        }
+        self.processed_log = list(self.processed_log or [])

@@ -1,0 +1,224 @@
+"""
+utils/salla_api.py — عميل Salla Admin API صغير (إنشاء الماركة/التصنيف عند الغياب)
+═══════════════════════════════════════════════════════════════════════════════
+يُستخدم في مسار create-if-missing داخل make_helper:
+  عند غياب brand_id/category_id ⇒ ابحث بالاسم، وإن لم يوجد أنشئه عبر API،
+  ثم استخدم الـid الناتج (وحدّث الخريطة المحلية في missing_queue_manager).
+
+التهيئة عبر متغيّرات البيئة (.env):
+  SALLA_ACCESS_TOKEN  ← توكن وصول Salla (OAuth Bearer). إلزامي لأي استدعاء.
+  SALLA_API_BASE      ← اختياري، الافتراضي https://api.salla.dev/admin/v2
+
+آمن بالكامل: إن لم يُهيّأ التوكن أو فشل أي استدعاء ⇒ تُعيد الدوال None بلا رفع
+استثناء، فيعود السلوك إلى الافتراضي (يُحذف الحقل من الـpayload) دون كسر الإرسال.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Optional
+
+import requests
+
+logger = logging.getLogger("SallaAPI")
+
+_TIMEOUT = 15  # ثانية
+_DEFAULT_BASE = "https://api.salla.dev/admin/v2"
+
+
+# ── التهيئة ─────────────────────────────────────────────────────────────────
+def _base() -> str:
+    return (os.environ.get("SALLA_API_BASE", "") or _DEFAULT_BASE).rstrip("/")
+
+
+def _token() -> str:
+    return (
+        os.environ.get("SALLA_ACCESS_TOKEN", "")
+        or os.environ.get("SALLA_API_TOKEN", "")
+    ).strip()
+
+
+def is_configured() -> bool:
+    """True إذا توفّر توكن Salla — وإلا لا يُجرى أي استدعاء API."""
+    return bool(_token())
+
+
+def _headers() -> dict:
+    return {
+        "Authorization": f"Bearer {_token()}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+
+
+def _norm(s) -> str:
+    return " ".join(str(s or "").split()).strip().lower()
+
+
+# ── البحث (best-effort، غير قاتل) ──────────────────────────────────────────
+def _search(endpoint: str, name: str) -> Optional[int]:
+    """يبحث عن عنصر بالاسم (تطابق مطبَّع). يتفادى إنشاء مكرّر في المتجر الحيّ."""
+    try:
+        r = requests.get(
+            f"{_base()}/{endpoint}", headers=_headers(),
+            params={"keyword": name}, timeout=_TIMEOUT,
+        )
+        if r.status_code == 200:
+            data = (r.json() or {}).get("data") or []
+            target = _norm(name)
+            for item in data:
+                if isinstance(item, dict) and _norm(item.get("name")) == target and item.get("id"):
+                    return int(item["id"])
+    except Exception as e:
+        logger.debug("بحث %s عن «%s» تعذّر: %s", endpoint, str(name)[:40], e)
+    return None
+
+
+# ── الإنشاء ─────────────────────────────────────────────────────────────────
+def _create(endpoint: str, name: str) -> Optional[int]:
+    try:
+        r = requests.post(
+            f"{_base()}/{endpoint}", headers=_headers(),
+            json={"name": name}, timeout=_TIMEOUT,
+        )
+        if r.status_code in (200, 201):
+            data = (r.json() or {}).get("data") or {}
+            _id = data.get("id") if isinstance(data, dict) else None
+            if _id:
+                return int(_id)
+        logger.warning(
+            "إنشاء %s «%s» رجع HTTP %s: %s",
+            endpoint, str(name)[:40], r.status_code, r.text[:200],
+        )
+    except Exception as e:
+        logger.warning("إنشاء %s «%s» فشل: %s", endpoint, str(name)[:40], e)
+    return None
+
+
+# ── الواجهة العامة: ابحث ثم أنشئ ────────────────────────────────────────────
+def get_or_create_brand(name: str) -> Optional[int]:
+    """يعيد brand_id لماركة بالاسم (يبحث أولاً ثم يُنشئ). None إن تعذّر/بلا توكن."""
+    if not is_configured() or not str(name).strip():
+        return None
+    return _search("brands", name) or _create("brands", name)
+
+
+def get_or_create_category(name: str) -> Optional[int]:
+    """يعيد category_id لتصنيف بالاسم (يبحث أولاً ثم يُنشئ). None إن تعذّر/بلا توكن."""
+    if not is_configured() or not str(name).strip():
+        return None
+    return _search("categories", name) or _create("categories", name)
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  سحب كتالوج المتجر (Products) — تحديث آلي بدل التصدير اليدوي
+# ════════════════════════════════════════════════════════════════════════════
+#  يزيل خطر «تصدير قديم ⇒ تسرّب تكرار»: يسحب منتجات المتجر الحيّة بترقيم
+#  صفحات، ويُطبّعها لنفس أعمدة بصمة الكتالوج (أسم المنتج/الماركة/sku/الباركود)
+#  فتُمرَّر مباشرةً إلى ``screen_for_duplicates``/``enqueue_missing_products``
+#  أو تُسنَد لـ ``state.our_catalog``.
+
+def _norm_product(item) -> Optional[dict]:
+    """يطبّع منتج Salla إلى صفّ كتالوج (نفس مفاتيح بصمة الكتالوج). خالص."""
+    if not isinstance(item, dict):
+        return None
+    name = str(item.get("name") or "").strip()
+    if not name:
+        return None
+    brand = item.get("brand")
+    if isinstance(brand, dict):
+        brand = brand.get("name") or ""
+    elif not isinstance(brand, str):
+        brand = ""
+    barcode = item.get("barcode") or item.get("gtin") or item.get("mpn") or ""
+    return {
+        "أسم المنتج":     name,
+        "الماركة":        str(brand or "").strip(),
+        "رمز المنتج sku": str(item.get("sku") or "").strip(),
+        "الباركود":       str(barcode or "").strip(),
+        "id":             item.get("id"),
+    }
+
+
+def fetch_store_products(
+    per_page: int = 65,
+    max_pages: int = 200,
+    _get=None,
+) -> list:
+    """يسحب كل منتجات المتجر (مطبَّعة لأعمدة الكتالوج) عبر ترقيم الصفحات.
+
+    آمن: بلا توكن أو عند أي خطأ ⇒ ``[]`` (لا رفع استثناء). ``_get`` قابل للحقن
+    للاختبار (يحاكي ``requests.get``). يتوقّف عند آخر صفحة أو ``max_pages``.
+    """
+    if not is_configured():
+        return []
+    get = _get or requests.get
+    out: list = []
+    page = 1
+    while page <= max_pages:
+        try:
+            r = get(
+                f"{_base()}/products", headers=_headers(),
+                params={"page": page, "per_page": per_page}, timeout=_TIMEOUT,
+            )
+        except Exception as e:
+            logger.warning("سحب المنتجات صفحة %d تعذّر: %s", page, e)
+            break
+        if getattr(r, "status_code", 0) != 200:
+            logger.warning("سحب المنتجات رجع HTTP %s", getattr(r, "status_code", "?"))
+            break
+        try:
+            body = r.json() or {}
+        except Exception:
+            break
+        data = body.get("data") or []
+        if not data:
+            break
+        for it in data:
+            row = _norm_product(it)
+            if row:
+                out.append(row)
+        pag = body.get("pagination") or {}
+        cur = int(pag.get("currentPage") or page)
+        total = int(pag.get("totalPages") or cur)
+        if cur >= total:
+            break
+        page += 1
+    logger.info("📦 سُحِب %d منتج من كتالوج المتجر (Salla)", len(out))
+    return out
+
+
+def store_catalog_dataframe(per_page: int = 65, max_pages: int = 200, _get=None):
+    """يسحب كتالوج المتجر كـ DataFrame (أعمدة البصمة). None إن لم يُهيّأ/فارغ.
+
+    يُسنَد لـ ``state.our_catalog`` أو يُمرَّر لبوابة منع التكرار بدل التصدير اليدوي.
+    """
+    rows = fetch_store_products(per_page=per_page, max_pages=max_pages, _get=_get)
+    if not rows:
+        return None
+    import pandas as pd
+    return pd.DataFrame(rows)
+
+
+# كاش ذاكرة لكتالوج المتجر (يتفادى إعادة سحب كل المتجر في كل إرسال).
+_CATALOG_CACHE: dict = {"df": None, "ts": 0.0}
+
+
+def get_store_catalog_df(force: bool = False, ttl: float = 3600.0):
+    """كتالوج المتجر من API مع كاش ذاكرة (TTL ساعة). None إن لم يُهيّأ/فارغ/خطأ.
+
+    تستخدمه بوابة منع التكرار تلقائياً حين يغيب التصدير اليدوي (وتوكن Salla
+    مُهيّأ) ⇒ كتالوج حيّ بلا «تصدير قديم». ``force`` يتجاهل الكاش.
+    """
+    import time
+    if not is_configured():
+        return None
+    now = time.time()
+    cached = _CATALOG_CACHE.get("df")
+    if not force and cached is not None and (now - _CATALOG_CACHE.get("ts", 0.0)) < ttl:
+        return cached
+    df = store_catalog_dataframe()
+    if df is not None:
+        _CATALOG_CACHE["df"] = df
+        _CATALOG_CACHE["ts"] = now
+    return df

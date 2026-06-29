@@ -1,0 +1,200 @@
+"""ui/components/price_action.py — إجراء سعري فردي على البطاقة (استعادة من القديم).
+
+يعرض «🎯 السعر المستهدف» + «🚀 تحديث السعر (Make)» + «🚫 تجاهل» لكل منتج في الأقسام
+السعرية، يرسل المنتج الواحد إلى Make عبر ``ExportService`` (بلا تعديل عليها)
+ويعلّمه معالَجاً (يَنجو عبر اللقطة القرصية). ``suggested_price`` خالصة قابلة للاختبار.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import pandas as pd
+
+from services.export_service import ExportService
+from ui.components.product_card import CardView, build_card
+from ui.state_manager import AppState
+from utils.data_helpers import first_image_url_string
+
+# خريطة المفتاح → نوع القسم لحمولة Make (#PRESERVED_LOGIC export_service._section_price).
+_SECTION_TYPE: dict[str, str] = {
+    "price_raise": "raise", "price_lower": "lower", "approved": "approved",
+}
+
+
+def suggested_price(card: CardView, section_value: str) -> float:
+    """السعر المستهدف المقترح: منافس−1 للرفع/الخفض، وسعرنا للموافق. خالص.
+
+    #PRESERVED_LOGIC: app.py:6148 ``max(round(comp-1), 1)`` للأقسام السعرية.
+    """
+    if section_value in ("price_raise", "price_lower") and card.comp_price > 0:
+        return float(max(round(card.comp_price - 1), 1))
+    if card.our_price > 0:
+        return float(round(card.our_price))
+    return float(round(card.comp_price)) if card.comp_price > 0 else 0.0
+
+
+def _row_visual_data(row: Any, card: CardView, section_value: str) -> dict:
+    """يستخرج بيانات بصرية من الصف لحفظها في سجلّ المعالَجة (للبطاقة الاحترافية)."""
+    getter = row.get if hasattr(row, "get") else (lambda k, d=None: d)
+    # أولوية الصورة: 1) CardView.our_image (مُنظّف مسبقاً) 2) عمود الصورة الخام (يُنظَّف)
+    raw_img = str(getter("صورة_منتجنا", "") or getter("صورة المنتج", "") or "")
+    image = card.our_image if card.our_image else first_image_url_string(raw_img)
+    return {
+        "image": image,
+        "price": card.our_price,
+        "brand": str(getter("الماركة", "") or ""),
+        "section": section_value,
+        "comp_name": card.comp_name,
+        "comp_price": card.comp_price,
+        "our_link": card.our_link,
+        "comp_link": card.comp_link,
+    }
+
+
+def _send_update(
+    st: Any, row: Any, section_value: str, target: float,
+    state: AppState, card: CardView,
+) -> None:
+    """يرسل تحديث سعر منتج واحد إلى Make (WEBHOOK_UPDATE_PRICES) ويعلّمه معالَجاً."""
+    url = os.environ.get("WEBHOOK_UPDATE_PRICES", "")
+    if not url:
+        st.error("⚠️ رابط Webhook غير مهيّأ (.env)")
+        return
+    service = ExportService()
+    products = service.make_payload(
+        pd.DataFrame([row]), _SECTION_TYPE.get(section_value, "update"),
+    )
+    if not products:
+        st.warning("بيانات ناقصة (لا اسم/معرّف) — تعذّر الإرسال")
+        return
+    # ── تحقق من وجود Salla ID (NO) — شرط إلزامي ──
+    if not products[0].get("NO"):
+        st.error("⚠️ رقم المنتج (NO / Salla ID) مفقود — تعذّر الإرسال. تأكد من وجود عمود No أو رقم_المنتج في الكتالوج.")
+        return
+    products[0]["price"] = float(target)  # احترام السعر المستهدف الذي اختاره المستخدم
+    try:
+        with st.spinner("جاري إرسال تحديث السعر…"):
+            result = service.post_to_make(url, products)
+    except Exception as exc:
+        st.error(f"❌ خطأ في الاتصال بـ Make: {exc}")
+        return
+    if result.get("success"):
+        # ── بروتوكول الإخلاء الكامل ──
+        state.mark_price_processed(card.our_sku)   # تعليم كـ«معالَج» (يُستبعد من visible_dataframe)
+        state.hide(card.our_name)                  # إخفاء بالاسم أيضاً (طبقة أمان ثانية)
+        state.log_action(
+            key=card.our_sku, name=card.our_name, action="تحديث السعر",
+            detail=f"السعر المستهدف {target:,.0f} ر.س ← Make", kind="price",
+            row_data=_row_visual_data(row, card, section_value),
+        )
+        state.persist_results()  # تثبيت «تمت المعالجة» على القرص فوراً
+        st.success(f"✅ أُرسل تحديث السعر: {target:,.0f} ر.س")
+        st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
+    else:
+        # رسالة الخطأ الحقيقية من Make (response.text) — لا رقم الحالة فقط.
+        error_body = result.get('body') or result.get('error') or ''
+        status = result.get('status_code', '?')
+        st.error(f"❌ فشل الإرسال (HTTP {status}): {error_body}")
+
+
+
+def _send_quantity_update(
+    st: Any, row: Any, quantity: int, card: CardView,
+) -> None:
+    """يرسل تحديث كمية منتج واحد إلى Make (``WEBHOOK_UPDATE_QUANTITY``) — لا يمسّ السعر.
+
+    تصفير الكمية (0) = تعليم المنتج «نفذ لدينا» في سلة. مستقل عن مسار التسعير:
+    لا يغيّر حالة المعالجة ولا يُخفي البطاقة (الإرسال فقط + تغذية راجعة واضحة).
+    """
+    url = os.environ.get("WEBHOOK_UPDATE_QUANTITY", "")
+    if not url:
+        st.error("⚠️ رابط Webhook الكمية غير مهيّأ (WEBHOOK_UPDATE_QUANTITY)")
+        return
+    service = ExportService()
+    items = service.quantity_payload(pd.DataFrame([row]), quantity)
+    if not items:
+        st.warning("بيانات ناقصة (لا اسم) — تعذّر تحديث الكمية")
+        return
+    # ── شرط إلزامي: Salla ID (NO) موجود (نفس حارس تحديث السعر) ──
+    if not items[0].get("NO"):
+        st.error("⚠️ رقم المنتج (NO / Salla ID) مفقود — تعذّر تحديث الكمية.")
+        return
+    try:
+        with st.spinner("جاري تحديث المخزون…"):
+            result = service.post_to_make(url, items)
+    except Exception as exc:
+        st.error(f"❌ خطأ في الاتصال بـ Make: {exc}")
+        return
+    if result.get("success"):
+        label = "نفذ (الكمية = 0)" if quantity == 0 else f"الكمية = {quantity}"
+        st.success(f"✅ أُرسل تحديث المخزون «{card.our_name[:30]}»: {label}")
+    else:
+        # رسالة الخطأ الحقيقية من Make (response.text) — لا رقم الحالة فقط.
+        error_body = result.get("body") or result.get("error") or ""
+        status = result.get("status_code", "?")
+        st.error(f"❌ فشل الإرسال (HTTP {status}): {error_body}")
+
+
+def _ignore_product(
+    st: Any, row: Any, state: AppState, card: CardView, section_value: str,
+) -> None:
+    """يتجاهل المنتج: يخفيه من القسم ويسجّله في المعالَجة."""
+    state.hide(card.our_name)
+    state.log_action(
+        key=card.our_sku or card.our_name, name=card.our_name,
+        action="تجاهل", detail="أُزيل يدوياً من قائمة المراجعة",
+        kind="hidden",
+        row_data=_row_visual_data(row, card, section_value),
+    )
+    state.persist_results()
+    st.toast(f"🚫 تم تجاهل «{card.our_name[:40]}»", icon="🚫")
+    st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
+
+
+def render_price_action(
+    row: Any, state: AppState, section_value: str, *, key_prefix: str,
+) -> None:
+    """يعرض «🎯 السعر المستهدف» + «🚀 تحديث السعر» + «🚫 تجاهل» لمنتج واحد."""
+    import streamlit as st
+
+    card = build_card(row)
+    if card.comp_price <= 0:  # لا منافس للتسعير ضدّه ⇒ لا إجراء
+        return
+    key = f"{key_prefix}_{card.our_sku.strip() or id(row)}"
+    processed = state.is_price_processed(card.our_sku)
+    ignored = state.is_hidden(card.our_name)
+
+    # تخطيط: [سعر مستهدف] [تجاهل صغير] [Make بارز]
+    col_price, col_ignore, col_send = st.columns([3, 1, 3])
+    target = col_price.number_input(
+        "🎯 السعر المستهدف (ر.س)", value=suggested_price(card, section_value),
+        min_value=0.0, step=1.0, key=f"tp_{key}",
+    )
+    # زر تجاهل (رمادي، صغير)
+    if col_ignore.button(
+        "🚫", key=f"ign_{key}", disabled=processed or ignored,
+        help="تجاهل هذا المنتج",
+    ):
+        _ignore_product(st, row, state, card, section_value)
+    # زر Make (بارز، كامل العرض)
+    label = "✅ مُحدّث" if processed else ("🚫 مُتجاهَل" if ignored else "🚀 تحديث السعر (Make)")
+    if col_send.button(label, key=f"upd_{key}", disabled=processed or ignored,
+                       width="stretch"):
+        _send_update(st, row, section_value, float(target), state, card)
+
+    # ── إدارة المخزون: تحديث الكمية / تصفير (0 ⇒ «نفذ لدينا») — اختياري، لا يمسّ السعر ──
+    with st.expander("📦 إدارة المخزون", expanded=False):
+        qty = st.number_input(
+            "الكمية", min_value=0, step=1, value=0, key=f"qty_{key}",
+            help="0 = نفذ (يُخفى من المتجر). تحديث مستقل عن السعر.",
+        )
+        confirmed = st.checkbox(
+            "أؤكّد تحديث المخزون", key=f"qtyok_{key}",
+            help="حماية من التصفير العرضي",
+        )
+        if st.button(
+            "📦 تحديث المخزون (Make)", key=f"qtybtn_{key}",
+            disabled=not confirmed, width="stretch",
+        ):
+            _send_quantity_update(st, row, int(qty), card)

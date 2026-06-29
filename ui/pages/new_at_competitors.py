@@ -1,0 +1,192 @@
+"""ui/pages/new_at_competitors.py — 🆕 جديد عند المنافسين (+ 🔴 نفذت) — موحّد.
+
+يستهلك طبقة الملكية (``ownership_service``): يجمّع منتجات المنافسين حسب المنتج
+(متعدد المنافسين)، ويقرّر «هل نملكه؟» (OWNED/REVIEW/MISSING)، ويعرضها ببطاقة
+الفرصة المشتركة (``build_missing_card_html`` بمعامل ``kind``) — فيُحذف التكرار
+ويُصلَح العرض. في «نفذت»: لمنتجاتنا (OWNED) زرّ تصفير/تحديث المخزون عبر Make
+(``WEBHOOK_UPDATE_QUANTITY``). 0 = «نفذ لدينا».
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import pandas as pd
+
+from services.export_service import ExportService, to_quantity_payload
+from services.ownership_service import (
+    KEY_OUR_MATCH,
+    KEY_OUR_PRODUCT_ID,
+    KEY_OWNERSHIP,
+    build_ownership_matcher,
+    prepare_competitor_feed,
+)
+from services.scraper_service import ScraperService
+from ui.components.comparison_card import build_missing_card_html, comparison_card_css
+from ui.components.page_header import render_page_header, section_accent
+from ui.components.pagination import paginate, render_pagination
+from ui.state_manager import AppState
+
+_NEW = "#10B981"   # لون «جديد»
+_OOS = "#EF4444"   # لون «نفذت»
+
+_PERIODS = {
+    "🆕 منذ آخر كشطة": None,
+    "آخر 3 أيام": 3,
+    "آخر 7 أيام": 7,
+    "آخر 14 يوم": 14,
+    "آخر شهر": 30,
+}
+
+
+def _ctrl_bar(n_new: int, n_oos: int) -> str:
+    accent = section_accent("new_at_comp")
+    return (
+        f'<div class="mhw-ctrl" style="--ac:{accent}">'
+        '<div class="st-row">'
+        f'<span class="st-i">🆕 <b>{n_new:,}</b> جديد</span>'
+        f'<span class="st-i">🔴 <b>{n_oos:,}</b> نفذت</span>'
+        '</div></div>'
+    )
+
+
+# ── إجراء تحديث/تصفير مخزون منتجنا (عبر سيناريو الكمية المنفصل) ─────────────
+def _send_quantity(st: Any, product_id: str, name: str, quantity: int) -> None:
+    """يرسل تحديث كمية منتجنا إلى Make (``WEBHOOK_UPDATE_QUANTITY``). 0 = نفذ لدينا.
+
+    إرسال فقط + تغذية راجعة واضحة (لا يمسّ السعر ولا حالة المعالجة).
+    """
+    url = os.environ.get("WEBHOOK_UPDATE_QUANTITY", "")
+    if not url:
+        st.error("⚠️ رابط Webhook الكمية غير مهيّأ (WEBHOOK_UPDATE_QUANTITY)")
+        return
+    row = {"No.": product_id, "product_id": product_id, "أسم المنتج": name}
+    items = to_quantity_payload(pd.DataFrame([row]), quantity)
+    if not items or not items[0].get("NO"):
+        st.error("⚠️ معرّف المنتج (Salla ID) مفقود — تعذّر التحديث")
+        return
+    try:
+        with st.spinner("جاري تحديث المخزون…"):
+            result = ExportService().post_to_make(url, items)
+    except Exception as exc:
+        st.error(f"❌ خطأ في الاتصال بـ Make: {exc}")
+        return
+    if result.get("success"):
+        label = "نفذ (الكمية = 0)" if quantity == 0 else f"الكمية = {quantity}"
+        st.success(f"✅ أُرسل تحديث المخزون: {label}")
+    else:
+        body = result.get("body") or result.get("error") or ""
+        st.error(f"❌ فشل الإرسال (HTTP {result.get('status_code', '?')}): {body}")
+
+
+def _render_zero_quantity(st: Any, rowd: dict, wkey: str) -> None:
+    """موسّع تحديث/تصفير مخزون منتجنا (يظهر في «نفذت» للمنتجات التي نملكها)."""
+    pid = str(rowd.get(KEY_OUR_PRODUCT_ID) or "")
+    name = str(rowd.get(KEY_OUR_MATCH) or rowd.get("منتج_المنافس") or "")
+    with st.expander("📦 تحديث مخزوننا (Make)", expanded=False):
+        qty = st.number_input(
+            "الكمية", min_value=0, step=1, value=0, key=f"q_{wkey}",
+            help="0 = نفذ لدينا (يُخفى من متجرنا). مستقل عن السعر.",
+        )
+        ok = st.checkbox("أؤكّد تحديث المخزون", key=f"ok_{wkey}",
+                         help="حماية من التصفير العرضي")
+        if st.button("📦 تحديث المخزون (Make)", key=f"b_{wkey}",
+                     disabled=not ok, width="stretch"):
+            _send_quantity(st, pid, name, int(qty))
+
+
+def _matcher(st: Any):
+    """يبني (مرّة لكل جلسة) مُطابِق الملكية من كتالوجنا — مكلف فيُخزّن."""
+    cache = st.session_state.get("_nac_matcher")
+    if cache is None:
+        with st.spinner("تحضير مطابقة الكتالوج…"):
+            cache = build_ownership_matcher()
+        st.session_state["_nac_matcher"] = cache
+    return cache
+
+
+def _feed(st: Any, mode: str, sig: str, rows: list, matcher) -> list:
+    """يحسب التغذية (تجميع + ملكية) مرّة لكل فلتر — يُخزّن لتفادي إعادة الحساب عند التصفّح."""
+    cached = st.session_state.get("_nac_feed")
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    matching, name_to_id = matcher
+    with st.spinner("تحليل منتجات المنافسين…"):
+        data = prepare_competitor_feed(rows, matching, name_to_id)
+    st.session_state["_nac_feed"] = (sig, data)
+    return data
+
+
+def render(state: AppState, scraper: ScraperService) -> None:
+    """يعرض «جديد عند المنافسين» موحّداً (تجميع + ملكية + بطاقة مشتركة)."""
+    import streamlit as st
+
+    stores = scraper.competitor_names()
+    render_page_header("جديد عند المنافسين", section="new_at_comp")
+    if not stores:
+        st.info(
+            "لا توجد بيانات كشط بعد. اكشط متجراً من «🕷️ كشط المنافسين» "
+            "ثم ستظهر هنا المنتجات الجديدة والتي نفذت."
+        )
+        return
+
+    # ── الفلاتر ──
+    f1, f2, f3 = st.columns([2, 2, 2])
+    view = f1.radio("العرض", ["🆕 جديد", "🔴 نفذت"], horizontal=True,
+                    key="nac_view", label_visibility="collapsed")
+    comp_choice = f2.selectbox("🏬 المنافس", ["الكل"] + stores, key="nac_comp")
+    competitor = None if comp_choice == "الكل" else comp_choice
+    mode = "oos" if view.startswith("🔴") else "new"
+
+    if mode == "new":
+        period_label = f3.selectbox("📅 الفترة", list(_PERIODS.keys()), key="nac_period")
+        rows = scraper.new_products(
+            competitor=competitor, since_days=_PERIODS[period_label], limit=10000,
+        )
+    else:
+        period_label = ""
+        rows = scraper.out_of_stock(competitor=competitor, limit=10000)
+
+    # ── عدّادات الشريط (تعكس فلتر المنافس) ──
+    if mode == "new":
+        n_new = len(rows)
+        n_oos = len(scraper.out_of_stock(competitor=competitor, limit=10000))
+    else:
+        n_oos = len(rows)
+        n_new = len(scraper.new_products(competitor=competitor, limit=10000))
+    st.markdown(_ctrl_bar(n_new, n_oos), unsafe_allow_html=True)
+
+    # CSS البطاقة المُثبَتة (كل تشغيلة — يضمن العرض الصحيح RTL)
+    st.markdown(comparison_card_css(), unsafe_allow_html=True)
+
+    if not rows:
+        st.info("✅ لا منتجات نافذة حالياً." if mode == "oos"
+                else "لا منتجات جديدة ضمن هذا الفلتر.")
+        return
+
+    # ── الموحّد: تجميع متعدد المنافسين + قرار الملكية (مُخزّن لكل فلتر) ──
+    sig = f"{mode}|{competitor}|{period_label}|{len(rows)}"
+    feed = _feed(st, mode, sig, rows, _matcher(st))
+    if not feed:
+        st.info("لا منتجات لعرضها بعد التجميع.")
+        return
+
+    df = pd.DataFrame(feed)
+    page = int(st.session_state.get("nac_page", 1))
+    view_page = paginate(df, page, per_page=12)
+    st.caption(view_page.caption)
+
+    accent = _OOS if mode == "oos" else _NEW
+    for _idx, row in view_page.items.iterrows():
+        rowd = row.to_dict()
+        st.markdown(
+            build_missing_card_html(rowd, kind=mode, accent=accent),
+            unsafe_allow_html=True,
+        )
+        # منتجاتنا في «نفذت» ⇒ زرّ تصفير/تحديث المخزون
+        if (mode == "oos"
+                and rowd.get(KEY_OWNERSHIP) == "owned"
+                and rowd.get(KEY_OUR_PRODUCT_ID)):
+            _render_zero_quantity(st, rowd, f"{_idx}_{rowd.get(KEY_OUR_PRODUCT_ID)}")
+
+    render_pagination(view_page, "nac")

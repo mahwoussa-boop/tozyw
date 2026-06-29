@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment variables (الأسرار: متغيّرات بيئة/أسرار Railway — لا تُلتزَم أبداً)
+.env
+.env.local
+
+# أسرار Streamlit المحلية (المفاتيح) — لا تُرفع أبداً؛ القالب .example فقط يُلتزَم
+.streamlit/secrets.toml
+
+# البيانات والكاشات (تقيم على Railway Volume — لا تُلتزَم في git)
+# القاعدة 263MB + الكاشات الدافئة تُرفع للـVolume مرة واحدة، لا عبر المستودع.
+data/*
+!data/competitors_list_v30.json
+*.db
+*.pkl
+
+# أدوات فحص محلية مؤقتة
+_cleanvenv/
+_clean_import_test.py
+
+# OS
+.DS_Store
+Thumbs.db
