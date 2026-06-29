@@ -247,6 +247,7 @@ class _FakeSupabase:
 
 
 def test_upsert_store_maps_to_supabase() -> None:
+    """الماركات ⇒ name_ar (مخطّط Supabase)، التصنيفات ⇒ name، on conflict salla_id."""
     from utils.supabase_client import upsert_store_maps
     fake = _FakeSupabase()
     n = upsert_store_maps(
@@ -254,10 +255,19 @@ def test_upsert_store_maps_to_supabase() -> None:
     )
     assert n == 2
     tables = {c[0]: c for c in fake.calls}
-    assert tables["store_brands"][1] == [{"salla_id": 12, "name": "Dior"}]
+    assert tables["store_brands"][1] == [{"salla_id": 12, "name_ar": "Dior"}]   # name_ar لا name
     assert tables["store_brands"][2] == "salla_id"            # on conflict
     assert tables["store_categories"][1] == [{"salla_id": 5, "name": "عطور رجالية"}]
     assert tables["store_categories"][2] == "salla_id"
+
+
+def test_upsert_brand_bilingual_name_splits_ar_en() -> None:
+    """اسم «عربي | English» ⇒ name_ar + name_en."""
+    from utils.supabase_client import upsert_store_maps
+    fake = _FakeSupabase()
+    upsert_store_maps([{"id": 9, "name": "ديور | Dior"}], [], _client=fake)
+    row = fake.calls[0][1][0]
+    assert row == {"salla_id": 9, "name_ar": "ديور", "name_en": "Dior"}
 
 
 def test_upsert_store_maps_no_client_is_noop() -> None:

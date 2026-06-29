@@ -62,16 +62,34 @@ def upsert_store_maps(brands: list, cats: list, _client=None) -> int:
     n = 0
     try:
         if brands:
-            rows = [{"salla_id": b["id"], "name": b["name"]} for b in brands]
+            # مخطّط الماركات يستخدم name_ar (وname_norm مولّد منه في Postgres)؛
+            # لا عمود name. ندعم «عربي | English» ⇒ name_ar/name_en.
+            rows = [_brand_row(b) for b in brands]
             client.table("store_brands").upsert(rows, on_conflict="salla_id").execute()
             n += len(rows)
         if cats:
+            # مخطّط التصنيفات فيه name.
             rows = [{"salla_id": c["id"], "name": c["name"]} for c in cats]
             client.table("store_categories").upsert(rows, on_conflict="salla_id").execute()
             n += len(rows)
     except Exception as e:
         logger.warning("Supabase upsert تعذّر: %s", e)
     return n
+
+
+def _brand_row(b: dict) -> dict:
+    """صفّ ماركة لـ Supabase: ``name_ar`` (+``name_en`` إن كان الاسم «عربي | English»)."""
+    nm = str(b.get("name") or "").strip()
+    row = {"salla_id": b["id"]}
+    if "|" in nm:
+        ar, _, en = nm.partition("|")
+        row["name_ar"] = ar.strip()
+        en = en.strip()
+        if en:
+            row["name_en"] = en
+    else:
+        row["name_ar"] = nm
+    return row
 
 
 def _client_or_none():
