@@ -381,7 +381,25 @@ class MissingProductsOrchestrator:
         return raw_brand or ""
 
     def _resolve_category(self, product: Dict) -> str:
-        """حل التصنيف: من الحقل → استنتاج من الجنس."""
+        """حل التصنيف: تصنيف ذكي من اسم المنتج (عناية/مكياج/جسم/عطر) ← تدرّج.
+
+        المُصنِّف الذكي أولاً لأن اسم المنتج أوثق إشارة، ويمنع فرض «عطور رجالية»
+        على منتجات العناية/الجسم/المكياج (الخلل القديم: زبدة جسم ⇒ عطر رجالي).
+        """
+        # 0) تصنيف ذكي من الاسم — يطابق شجرة المتجر الحقيقية (قابل لمطابقة Make)
+        try:
+            from services.category_classifier import classify_category
+            _pn = _get_name(product)
+            _g = str(
+                product.get("الجنس") or product.get("gender_hint")
+                or product.get("gender") or ""
+            ).strip()
+            smart = classify_category(_pn, _g)
+            if smart:
+                return smart
+        except Exception:
+            pass
+
         # 1) تصنيف صريح
         raw_cat = str(
             product.get("تصنيف_المنتج")
