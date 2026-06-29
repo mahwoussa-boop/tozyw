@@ -292,8 +292,15 @@ def sync_store_maps(_get=None) -> dict:
             nc += 1
     except Exception as e:
         logger.warning("مزامنة خرائط الماركات/التصنيفات تعذّرت: %s", e)
-    logger.info("🔄 مزامنة: %d ماركة + %d تصنيف بمعرّفاتها", nb, nc)
-    return {"configured": True, "brands": nb, "categories": nc}
+    # مرآة «مصدر الحقيقة» إلى Supabase (اختياري؛ القراءة الحارّة تبقى على CSV).
+    sb = 0
+    try:
+        from utils.supabase_client import upsert_store_maps
+        sb = upsert_store_maps(brands, cats)
+    except Exception as e:
+        logger.warning("upsert Supabase تعذّر: %s", e)
+    logger.info("🔄 مزامنة: %d ماركة + %d تصنيف بمعرّفاتها (Supabase: %d صف)", nb, nc, sb)
+    return {"configured": True, "brands": nb, "categories": nc, "supabase": sb}
 
 
 # كاش ذاكرة لكتالوج المتجر (يتفادى إعادة سحب كل المتجر في كل إرسال).

@@ -189,7 +189,8 @@ def test_sync_store_maps_writes_ids(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("SALLA_ACCESS_TOKEN", "tkn")
     g = _maps_get([{"id": 12, "name": "Dior"}], [{"id": 5, "name": "عطور رجالية"}])
     res = salla_api.sync_store_maps(_get=g)
-    assert res == {"configured": True, "brands": 1, "categories": 1}
+    # CSV هو المسار الحارّ؛ supabase=0 لأن SUPABASE غير مُهيّأ في بيئة الاختبار
+    assert res == {"configured": True, "brands": 1, "categories": 1, "supabase": 0}
     assert mqm.load_brand_id_map().get(mqm._brand_key("Dior")) == "12"
     assert mqm.load_category_catalog().get("عطور رجالية") == "5"
 
@@ -219,3 +220,47 @@ def test_synced_brand_resolves_to_payload_id(monkeypatch, tmp_path) -> None:
     it = to_new_products_payload(df)[0]
     assert it["brand_id"] == 12 and it["brand_id"] != 0
     assert it["category_id"] == 5
+
+
+# ════════════════════════════════════════════════════════════════════
+#  Supabase mirror — upsert_store_maps (on conflict salla_id)
+# ════════════════════════════════════════════════════════════════════
+class _FakeTable:
+    def __init__(self, calls, name):
+        self._calls, self._name, self._rows, self._oc = calls, name, None, None
+
+    def upsert(self, rows, on_conflict=None):
+        self._rows, self._oc = rows, on_conflict
+        return self
+
+    def execute(self):
+        self._calls.append((self._name, self._rows, self._oc))
+        return {"data": self._rows}
+
+
+class _FakeSupabase:
+    def __init__(self):
+        self.calls = []
+
+    def table(self, name):
+        return _FakeTable(self.calls, name)
+
+
+def test_upsert_store_maps_to_supabase() -> None:
+    from utils.supabase_client import upsert_store_maps
+    fake = _FakeSupabase()
+    n = upsert_store_maps(
+        [{"id": 12, "name": "Dior"}], [{"id": 5, "name": "عطور رجالية"}], _client=fake,
+    )
+    assert n == 2
+    tables = {c[0]: c for c in fake.calls}
+    assert tables["store_brands"][1] == [{"salla_id": 12, "name": "Dior"}]
+    assert tables["store_brands"][2] == "salla_id"            # on conflict
+    assert tables["store_categories"][1] == [{"salla_id": 5, "name": "عطور رجالية"}]
+    assert tables["store_categories"][2] == "salla_id"
+
+
+def test_upsert_store_maps_no_client_is_noop() -> None:
+    from utils.supabase_client import upsert_store_maps
+    # بلا عميل (Supabase غير مُهيّأ) ⇒ 0 بلا خطأ
+    assert upsert_store_maps([{"id": 1, "name": "X"}], [], _client=None) == 0
