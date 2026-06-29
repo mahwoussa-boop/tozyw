@@ -8,7 +8,10 @@ import os as _os
 # ── تحميل .env تلقائياً ──────────────────────────────────────────────────
 try:
     from dotenv import load_dotenv as _load_dotenv
-    _load_dotenv(override=False)
+    # تحميل .env من جذر المشروع صراحةً (مستقلّ عن مجلّد العمل) — يضمن قراءة المفاتيح
+    # عند تشغيل Streamlit/‏.bat من أي مسار، لا فقط حين cwd = جذر المشروع.
+    _load_dotenv(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".env"), override=False)
+    _load_dotenv(override=False)  # احتياطاً: أي .env في مجلّد العمل الحالي
 except ImportError:
     # تحميل يدوي بدون مكتبة خارجية
     from pathlib import Path as _Path
