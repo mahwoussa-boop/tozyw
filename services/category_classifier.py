@@ -148,4 +148,6 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
         return f"عطور فرمونية {g}" if g else "عطور فرمونية للجنسين"
     if any(k in t for k in ("بديل", "بدائل", "تقليد", "dupe", "impression")):
         return f"بدائل العطور {g}" if g else "بدائل العطور جديدة"
-    return f"عطور {g}" if g else "عطور رجالية"
+    # سياسة المالك: جنس معروف ⇒ مُجنَّس صحيح؛ مجهول ⇒ «العطور» العامّ (لا فرض «رجالية»
+    #   على الجميع). معظم أسماء العطور بلا كلمة جنس ⇒ هذا يمنع تصنيف الكلّ رجالياً خطأً.
+    return f"عطور {g}" if g else "العطور"
