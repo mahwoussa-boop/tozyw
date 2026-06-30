@@ -11,7 +11,7 @@ engines/ai_engine.py v26.0 — خبير مهووس الكامل
 ✅ v26.0: بحث أشمل في المتاجر السعودية مع تحليل JSON دقيق
 """
 import os
-import requests, json, re, time, traceback, random
+import requests, json, re, random
 from urllib.parse import urljoin
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
