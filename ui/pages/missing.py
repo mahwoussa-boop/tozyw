@@ -338,12 +338,13 @@ def _bulk_send_make(
     selected_df = view_df.loc[selected].copy()
     _apply_price_overrides(selected_df)
 
-    with st.spinner("🚀 جاري الإرسال إلى Make.com…"):
+    with st.spinner("🚀 جاري الإثراء (نوتات Fragrantica) والإرسال إلى Make.com…"):
         try:
             from services.missing_orchestrator import MissingProductsOrchestrator
             orch = MissingProductsOrchestrator(
                 our_catalog_df=getattr(state, "our_catalog", None),
-                enrich_with_ai=False,
+                enrich_with_ai=True,   # إرسالٌ للمتجر الحيّ ⇒ إثراءٌ إلزاميّ
+                # (نوتات حقيقية + يعبر حارس جودة النوتات؛ بلا إثراء تُرفَض العطور).
             )
             report = orch.process_dataframe(
                 selected_df, export_target="make",
