@@ -1470,15 +1470,6 @@ def _find_catalog_file(salla_filename: str, fallback_filename: str) -> tuple[str
     return get_catalog_data_path(fallback_filename), False
 
 
-def _resolve_catalog_paths() -> tuple[str, str]:
-    """يحدد مسار brands.csv و categories.csv عبر data_paths (ملفات احتياطية)."""
-    from utils.data_paths import get_catalog_data_path
-    return (
-        get_catalog_data_path(BRANDS_CSV_FILE),
-        get_catalog_data_path(CATEGORIES_CSV_FILE),
-    )
-
-
 def _build_brands_list() -> str:
     """
     يبني قائمة الماركات بأولوية: ملف سلة الرسمي → الملف الاحتياطي.
