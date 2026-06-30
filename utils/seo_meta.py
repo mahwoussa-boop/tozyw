@@ -142,7 +142,17 @@ def build_seo_slug(name: str, brand: str = "", size: str = "", _ai=None) -> str:
     except Exception:
         pass
     # 2) تدرّج حتمي: حرفنة الماركة + الاسم + الحجم
-    return _slug_join(brand, name, sz)
+    slug = _slug_join(brand, name, sz)
+    if slug:
+        return slug
+    # 3) ضمان عدم الفراغ: في عقد Make، «رابط السيو» حاملٌ لاسم الإنشاء (إنجليزي،
+    #    _→مسافة) قبل إعادة التسمية للعربي — فلو فرغ يفشل إنشاء المنتج. نتدرّج:
+    #    حرفنة خام بلا تصفية كلمات وقف، ثم بصمة قصيرة من الاسم كملاذ أخير.
+    raw = _re.sub(r"[^A-Za-z0-9]+", "_", _translit(f"{brand} {name}")).strip("_")
+    if len(raw) >= 2:
+        return raw
+    import hashlib
+    return "Product_" + hashlib.md5(name.encode("utf-8")).hexdigest()[:8]
 
 
 def _ai_slug(name: str, brand: str) -> str:

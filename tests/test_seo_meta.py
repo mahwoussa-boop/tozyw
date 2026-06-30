@@ -41,6 +41,20 @@ def test_slug_empty_name() -> None:
     assert build_seo_slug("", brand="X", _ai=lambda n, b: "") == ""
 
 
+def test_slug_never_empty_for_nonempty_name() -> None:
+    """ضمان عقد Make v3: «رابط السيو» حامل لاسم الإنشاء — لا يفرغ أبداً لاسم غير فارغ.
+
+    أسماء شاذّة (كلها كلمات وقف/أحرف تُحرفَن لفراغ) كانت قد تُنتج slug فارغاً
+    فيُسقطه فلتر الحمولة ⇒ يفشل إنشاء المنتج في سلة. الآن يتدرّج لبصمة مضمونة.
+    """
+    for nm in ("مل", "من مل", "ء", "؟!،", "the of"):
+        s = build_seo_slug(nm, brand="", _ai=lambda n, b: "")
+        assert s, f"slug فارغ لاسم غير فارغ: {nm!r}"
+        assert all(c.isascii() for c in s)
+        # بلا مسافات — Make يحوّل _→مسافة عند الإنشاء؛ فالـslug ذاته بلا فراغات.
+        assert " " not in s
+
+
 def test_title_within_limit_and_has_store() -> None:
     t = build_seo_title("ديور سوفاج او دو بارفيوم 100مل", "Dior")
     assert len(t) <= TITLE_MAX
