@@ -352,9 +352,13 @@ def _bulk_send_make(
             st.error(f"❌ فشل الإرسال: {exc}")
             return
 
-    if report.export_result.get("success"):
-        sent = report.export_result.get("sent", report.exported_count)
-        st.success(f"✅ تم إرسال {sent} منتج إلى Make.com")
+    res = report.export_result
+    sent = int(res.get("sent", res.get("count", 0)) or 0)
+    d = res.get("dedup", {})
+    held = int(d.get("match", 0)) + int(d.get("likely", 0))
+    if res.get("success") and sent > 0:
+        note = f" · احتُجز {held} كمكرّر" if held else ""
+        st.success(f"✅ تم إرسال {sent} منتج إلى Make.com{note}")
         # تعليم المُرسلة كمعالَجة (بمفتاح مستقر: الرابط أو «name::الاسم» عند غيابه)
         for idx in selected:
             row = view_df.loc[idx]
@@ -362,9 +366,15 @@ def _bulk_send_make(
             if key:
                 state.mark_missing_processed(key)
         state.persist_results()
+    elif res.get("success") and sent == 0:
+        # لم يُرسَل شيء فعلياً — احتجزت البوابة كل المحدد. لا نُعلّمه معالَجاً.
+        st.warning(
+            f"⚠️ لم يصل شيء — احتجزت بوابة منع التكرار كل المحدد "
+            f"(مطابق {d.get('match', 0)} · محتمل {d.get('likely', 0)}). "
+            f"راجِع «🛡️ محتمل مكرّر» أعلى الصفحة."
+        )
     else:
-        msg = report.export_result.get("message", "خطأ غير معروف")
-        st.error(f"❌ {msg}")
+        st.error(f"❌ {res.get('message', 'خطأ غير معروف')}")
 
 
 def _apply_price_overrides(df: pd.DataFrame) -> None:
@@ -430,9 +440,16 @@ def _render_interactive_card(
         if processed:
             st.button("✅ تم الإرسال", key=f"qs_{idx}", disabled=True,
                        use_container_width=True)
-        elif st.button("🚀 تجهيز وإرسال Make", key=f"qs_{idx}",
-                        use_container_width=True):
-            _enrich_and_send_single(row, idx, state, export_service)
+        else:
+            if st.button("🚀 تجهيز وإرسال Make", key=f"qs_{idx}",
+                         use_container_width=True):
+                _enrich_and_send_single(row, idx, state, export_service)
+            # ظهر فقط بعد احتجاز بوابة التكرار: إرسال متعمّد رغم التشابه.
+            if st.session_state.get(f"_miss_held_{idx}") and st.button(
+                "🚀 أرسله رغم التشابه", key=f"qsf_{idx}", use_container_width=True,
+                help="يتخطّى بوابة منع التكرار — للنُّسخ المختلفة (تركيز/حجم)",
+            ):
+                _enrich_and_send_single(row, idx, state, export_service, force=True)
 
     with c_verify:
         render_ai_verify(row, ai_service, key=f"missing_{idx}")
@@ -455,9 +472,12 @@ def _render_interactive_card(
 
 def _enrich_and_send_single(
     row: Any, idx: int, state: AppState,
-    export_service: Optional[Any],
+    export_service: Optional[Any], *, force: bool = False,
 ) -> None:
-    """يُثري المنتج تلقائياً (كشط + وصف + ماركة) ثم يرسله إلى Make.com."""
+    """يُثري المنتج تلقائياً (كشط + وصف + ماركة) ثم يرسله إلى Make.com.
+
+    ``force=True`` يتخطّى بوابة منع التكرار (إرسال «رغم التشابه» بقرار المستخدم).
+    """
     import streamlit as st
     import os
 
@@ -496,6 +516,7 @@ def _enrich_and_send_single(
             orch = MissingProductsOrchestrator(
                 our_catalog_df=getattr(state, "our_catalog", None),
                 enrich_with_ai=True,  # ← إثراء كامل (Fragrantica + وصف AI)
+                skip_dedup=force,     # ← إرسال «رغم التشابه» عند طلب المستخدم
             )
             report = orch.process_dataframe(single_df, export_target="make")
 
@@ -503,9 +524,11 @@ def _enrich_and_send_single(
             st.error(f"❌ فشل التجهيز: {exc}")
             return
 
-    if report.export_result.get("success"):
+    res = report.export_result
+    sent = int(res.get("sent", res.get("count", 0)) or 0)
+    if res.get("success") and sent > 0:
         st.success(f"✅ تم تجهيز وإرسال «{pname[:40]}» بسعر {price:,.0f} ر.س")
-
+        st.session_state.pop(f"_miss_held_{idx}", None)
         # تعليم كمعالَج (بمفتاح مستقر: الرابط أو «name::الاسم» عند غياب الرابط)
         key = missing_row_key(row)
         if key:
@@ -517,13 +540,20 @@ def _enrich_and_send_single(
             )
             state.persist_results()
         st.rerun()
+    elif res.get("success") and sent == 0:
+        # نجاح بلا إرسال فعلي = احتجزته بوابة منع التكرار. لا نُعلّمه معالَجاً، ونتيح
+        # تجاوزها يدوياً («رغم التشابه») — لأن نسخة التركيز المختلفة منتج مختلف.
+        d = res.get("dedup", {})
+        st.session_state[f"_miss_held_{idx}"] = True
+        st.warning(
+            f"⚠️ لم يصل «{pname[:40]}» — احتجزته بوابة منع التكرار "
+            f"(مطابق {d.get('match', 0)} · محتمل {d.get('likely', 0)}). إن كان "
+            f"منتجاً مختلفاً فعلاً (تركيز/حجم) فاضغط «🚀 أرسله رغم التشابه» أدناه."
+        )
     else:
         errors = report.errors or []
-        msg = report.export_result.get("message", "خطأ غير معروف")
-        if errors:
-            st.error(f"❌ {errors[0]}")
-        else:
-            st.error(f"❌ {msg}")
+        msg = res.get("message", "خطأ غير معروف")
+        st.error(f"❌ {errors[0] if errors else msg}")
 
 
 

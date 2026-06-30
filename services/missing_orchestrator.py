@@ -95,6 +95,7 @@ class MissingProductsOrchestrator:
         enrich_with_ai: bool = True,
         batch_size: int = 20,
         inter_delay: float = 0.3,
+        skip_dedup: bool = False,
     ) -> None:
         """
         Args:
@@ -102,11 +103,14 @@ class MissingProductsOrchestrator:
             enrich_with_ai: تفعيل الإثراء بالذكاء الاصطناعي (Fragrantica + وصف).
             batch_size: حجم الدفعة عند إرسال Make.com.
             inter_delay: تأخير (ثوانٍ) بين دفعات Make.com.
+            skip_dedup: تخطّي بوابة منع التكرار (إرسال متعمّد «رغم التشابه» بقرار
+                المستخدم — لمنتج احتجزته البوابة خطأً، كنسخة تركيز مختلفة).
         """
         self._catalog = our_catalog_df
         self._enrich_ai = enrich_with_ai
         self._batch_size = batch_size
         self._delay = inter_delay
+        self._skip_dedup = skip_dedup
 
     # ══════════════════════════════════════════════════════════════════════
     #  نقطة الدخول 1: من الطابور (missing_queue_manager)
@@ -677,18 +681,23 @@ class MissingProductsOrchestrator:
 
             # ── بوابة منع التكرار بالبصمة (catalog ← sent) قبل الإرسال ──
             dedup = {"new": len(make_products), "likely": 0, "match": 0}
-            try:
-                from utils.missing_queue_manager import screen_for_duplicates
-                screen = screen_for_duplicates(make_products, self._catalog)
-                make_products = screen.kept
-                dedup = screen.summary
-                if dedup.get("match") or dedup.get("likely"):
-                    logger.info(
-                        "🛡️ منع التكرار: %d مكرر مُسقَط · %d محتمل محجوز · %d جديد",
-                        dedup.get("match", 0), dedup.get("likely", 0), dedup.get("new", 0),
-                    )
-            except Exception as exc:
-                logger.warning("⚠️ تخطّي بوابة التكرار (fail-open): %s", exc)
+            if self._skip_dedup:
+                # إرسال متعمّد رغم التشابه (قرار المستخدم) — لا نحجب.
+                logger.info("⏭️ تخطّي بوابة التكرار بقرار المستخدم (%d منتج)",
+                            len(make_products))
+            else:
+                try:
+                    from utils.missing_queue_manager import screen_for_duplicates
+                    screen = screen_for_duplicates(make_products, self._catalog)
+                    make_products = screen.kept
+                    dedup = screen.summary
+                    if dedup.get("match") or dedup.get("likely"):
+                        logger.info(
+                            "🛡️ منع التكرار: %d مكرر مُسقَط · %d محتمل محجوز · %d جديد",
+                            dedup.get("match", 0), dedup.get("likely", 0), dedup.get("new", 0),
+                        )
+                except Exception as exc:
+                    logger.warning("⚠️ تخطّي بوابة التكرار (fail-open): %s", exc)
 
             if not make_products:
                 return {

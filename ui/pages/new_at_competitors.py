@@ -106,12 +106,14 @@ def _is_actioned(state: AppState, rowd: dict) -> bool:
     return bool(key) and key in state.processed_missing_urls
 
 
-def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str) -> None:
+def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str,
+                            *, force: bool = False) -> None:
     """يُثري منتج منافس (غير مملوك) تلقائياً ثم يرسله إلى Make.com.
 
     يبني صفّاً واحداً بمفاتيح المحرك ويضبط ``مستوى_الثقة=green`` (مؤكَّد: موجود عند
     المنافس وغير مملوك لدينا)، ثم يمرّره عبر ``MissingProductsOrchestrator``
     (إثراء + بوابة جودة + بوابة منع التكرار + إرسال). يعيد استخدام مسار المفقودات.
+    ``force=True`` يتخطّى بوابة منع التكرار (إرسال «رغم التشابه» بقرار المستخدم).
     """
     import os
 
@@ -138,14 +140,18 @@ def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str) -> 
             orch = MissingProductsOrchestrator(
                 our_catalog_df=getattr(state, "our_catalog", None),
                 enrich_with_ai=True,
+                skip_dedup=force,     # ← إرسال «رغم التشابه» عند طلب المستخدم
             )
             report = orch.process_dataframe(pd.DataFrame([row]), export_target="make")
         except Exception as exc:
             st.error(f"❌ فشل التجهيز: {exc}")
             return
 
-    if report.export_result.get("success"):
+    res = report.export_result
+    sent = int(res.get("sent", res.get("count", 0)) or 0)
+    if res.get("success") and sent > 0:
         st.success(f"✅ تم تجهيز وإرسال «{name[:40]}» بسعر {price:,.0f} ر.س")
+        st.session_state.pop(f"_nac_held_{wkey}", None)
         from ui.pages.missing import missing_row_key
         key = missing_row_key(row)
         if key:
@@ -157,9 +163,18 @@ def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str) -> 
             )
             state.persist_results()
         st.rerun()
+    elif res.get("success") and sent == 0:
+        # نجاح بلا إرسال فعلي = احتجزته بوابة منع التكرار — أتِح تجاوزها يدوياً.
+        d = res.get("dedup", {})
+        st.session_state[f"_nac_held_{wkey}"] = True
+        st.warning(
+            f"⚠️ لم يصل «{name[:40]}» — احتجزته بوابة منع التكرار "
+            f"(مطابق {d.get('match', 0)} · محتمل {d.get('likely', 0)}). إن كان "
+            f"منتجاً مختلفاً فعلاً (تركيز/حجم) فاضغط «🚀 أرسله رغم التشابه»."
+        )
     else:
         errors = report.errors or []
-        msg = report.export_result.get("message", "خطأ غير معروف")
+        msg = res.get("message", "خطأ غير معروف")
         st.error(f"❌ {errors[0] if errors else msg}")
 
 
@@ -198,9 +213,16 @@ def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None
             st.button("✅ تملكه — لا إضافة", key=f"nac_send_{wkey}",
                       disabled=True, width="stretch",
                       help="هذا المنتج موجود في كتالوجك — لا حاجة لإضافته")
-        elif st.button("🚀 تجهيز وإرسال Make", key=f"nac_send_{wkey}",
-                       width="stretch"):
-            _enrich_and_send_single(st, state, rowd, wkey)
+        else:
+            if st.button("🚀 تجهيز وإرسال Make", key=f"nac_send_{wkey}",
+                         width="stretch"):
+                _enrich_and_send_single(st, state, rowd, wkey)
+            # ظهر فقط بعد احتجاز بوابة التكرار: إرسال متعمّد رغم التشابه.
+            if st.session_state.get(f"_nac_held_{wkey}") and st.button(
+                "🚀 أرسله رغم التشابه", key=f"nac_sendf_{wkey}", width="stretch",
+                help="يتخطّى بوابة منع التكرار — للنُّسخ المختلفة (تركيز/حجم)",
+            ):
+                _enrich_and_send_single(st, state, rowd, wkey, force=True)
     with c_hide:
         if st.button("❌", key=f"nac_hide_{wkey}", width="stretch",
                      help="تجاهل / إخفاء هذا المنتج"):
