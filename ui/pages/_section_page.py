@@ -115,12 +115,6 @@ def transparency_counts(
     return {"exists": exists, "shown": shown, "hidden": hidden, "processed": processed}
 
 
-def _transparency_caption(counts: dict[str, int]) -> str:
-    """نص عدّاد الشفافية للعرض أعلى القسم."""
-    return (f"👁️ يوجد {counts['exists']:,} · معروض {counts['shown']:,} · "
-            f"مخفي {counts['hidden']:,} · معالَج {counts['processed']:,}")
-
-
 def table_columns(df: pd.DataFrame) -> list[str]:
     """أعمدة الجدول المختصر المتوفّرة فعلاً في DataFrame (خالص)."""
     if not isinstance(df, pd.DataFrame):
