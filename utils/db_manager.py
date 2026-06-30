@@ -1108,17 +1108,6 @@ def delete_force_link(our_id: str, comp_url: str) -> bool:
         return False
 
 
-# ── module-level initialisation ───────────────────────────────────────────────
-init_db()
-init_db_v35()
-
-# Start background GCS sync thread (uploads DB to GCS every 5 minutes).
-# Only activates when GCS_BUCKET_NAME env var is set.
-if _GCP_AVAILABLE and is_gcs_configured():
-    schedule_background_gcs_sync(DB_PATH, interval_secs=300)
-    _logger.info("db_manager: GCS background sync active for %s", DB_PATH)
-
-
 # ═══════════════════════════════════════════════════════════════
 #  v26 — Upsert Catalog + Processed Products
 # ═══════════════════════════════════════════════════════════════
@@ -1168,6 +1157,22 @@ def init_db_v26(conn=None):
     c_conn.commit()
     if not conn:
         c_conn.close()
+
+
+# ── module-level initialisation ───────────────────────────────────────────────
+# init_db_v26() runs FIRST so our_catalog/comp_catalog/processed_products exist
+# before init_db() -> ensure_indexes() builds their indexes (e.g. idx_ourcat_norm)
+# on a fresh DB. Without this, ensure_indexes() silently skips the missing tables
+# and the app later crashes with "no such table: our_catalog".
+init_db_v26()
+init_db()
+init_db_v35()
+
+# Start background GCS sync thread (uploads DB to GCS every 5 minutes).
+# Only activates when GCS_BUCKET_NAME env var is set.
+if _GCP_AVAILABLE and is_gcs_configured():
+    schedule_background_gcs_sync(DB_PATH, interval_secs=300)
+    _logger.info("db_manager: GCS background sync active for %s", DB_PATH)
 
 
 def get_our_catalog(limit: int = 100000):
