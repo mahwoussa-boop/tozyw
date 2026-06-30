@@ -259,6 +259,28 @@ def _category_name(p: Dict) -> str:
     ).strip()
 
 
+# ── شعار الماركة (لإنشاء ماركة جديدة في سلة عبر Make) ──────────────────────
+def _brand_logo(p: Dict, brand: str) -> str:
+    """رابط شعار الماركة للحمولة: شعار صريح من الصف، وإلا بحث صور Google (مكاش).
+
+    سلة تفرض شعاراً لإنشاء ماركة جديدة؛ يُمرَّر هنا ليستخدمه Make عند الإنشاء.
+    آمن: بلا مفاتيح Google أو عند الفشل ⇒ "" (يُحذف الحقل، لا يُكسَر الإرسال)."""
+    explicit = str(
+        p.get("صورة شعار الماركة") or p.get("brand_logo") or
+        p.get("شعار_الماركة") or p.get("logo_url") or ""
+    ).strip()
+    if explicit.lower().startswith(("http://", "https://")):
+        return explicit
+    if not brand:
+        return ""
+    try:
+        from utils.brand_logo import get_brand_logo
+        return get_brand_logo(brand)
+    except Exception as e:
+        logger.debug("تعذّر جلب شعار الماركة «%s»: %s", brand[:40], e)
+        return ""
+
+
 # ── جمع روابط الصور المتعددة (روابط مباشرة فقط، الرئيسية أولاً، بلا تكرار) ──
 _IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 
@@ -699,6 +721,7 @@ def send_new_products(products: List[Dict]) -> Dict:
             "صورة المنتج":     image_urls[0] if image_urls else "",   # الرئيسية (توافق خلفي)
             "صور المنتج":      image_urls,                  # ← مصفوفة كل الصور (Iterator في Make)
             "الماركة":         _brand,                      # ← دائماً نصّياً (Make يُنشئها عند الغياب)
+            "صورة شعار الماركة": _brand_logo(p, _brand),    # ← شعار لإنشاء ماركة جديدة في سلة
             "brand_id":        _resolve_brand_id(p),
             "اسم التصنيف":     _category_name(p),           # ← دائماً نصّياً
             "category_id":     _resolve_category_id(p),
@@ -810,6 +833,7 @@ def send_missing_products(products: List[Dict]) -> Dict:
             "صورة المنتج":     image_urls[0] if image_urls else "",   # الرئيسية (توافق خلفي)
             "صور المنتج":      image_urls,                  # ← مصفوفة كل الصور (Iterator في Make)
             "الماركة":         _brand,                      # ← دائماً نصّياً (Make يُنشئها عند الغياب)
+            "صورة شعار الماركة": _brand_logo(p, _brand),    # ← شعار لإنشاء ماركة جديدة في سلة
             "brand_id":        _resolve_brand_id(p),
             "اسم التصنيف":     _category_name(p),           # ← دائماً نصّياً
             "category_id":     _resolve_category_id(p),
