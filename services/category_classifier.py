@@ -84,10 +84,10 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
     if b and any(cb in b for cb in _CARE_BRANDS):
         # ماركة عناية/شعر معروفة ⇒ ليست عطراً
         if any(k in t for k in _MAKEUP):
-            return "المكياج"
+            return "مكياج"
         return "العناية"
     if (b and any(mb in b for mb in _MAKEUP_BRANDS)) or any(k in t for k in _MAKEUP):
-        return "المكياج"
+        return "مكياج"
 
     # ── منتجات الجسم ──
     if (any(k in t for k in ("زبده", "زبدة", "مرطب", "لوشن", "كريم", "بلسم", "ميلك"))
@@ -111,9 +111,10 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
     if any(k in t for k in _SKIN_CARE):
         return "العناية"
 
-    # ── البخور والعود ──
+    # ── البخور والعود ── («بخور فاخر» غير موجود؛ الأمّ «العود والبخور» تطابق كل بخور
+    #    وعود — تصنيف متجر فعليّ، بدل اسم لا يُطابَق فيُنتِج categories=[] ⇒ 422)
     if any(k in t for k in ("بخور", "دخون", "معمول")):
-        return "بخور فاخر"
+        return "العود والبخور"
     if "عود" in t and any(k in t for k in ("طبيعي", "كمبودي", "هندي", "تقطيع", "ماليزي")):
         return "عود طبيعي"
     # ── شموع معطرة ──
@@ -133,9 +134,14 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
 
     # ══ العطور (افتراضي بعد استبعاد غير العطري) ══
     if any(k in t for k in ("اطفال", "أطفال", "طفل", "بيبي", "baby", "kids", "children")):
-        return "عطور الأطفال"
+        return "عطور اطفال"
     if any(k in t for k in ("تستر", "تيستر", "tester")):
-        return f"عطور التستر {g}" if g else "عطور التستر جديدة"
+        # تسمية المتجر غير متماثلة: «عطور التستر نسائية» مقابل «تستر رجالية»
+        if g == "نسائية":
+            return "عطور التستر نسائية"
+        if g == "رجالية":
+            return "تستر رجالية"
+        return "عطور التستر جديدة"
     if any(k in t for k in ("نيش", "niche")):
         return f"عطور النيش {g}" if g else "عطور النيش للجنسين"
     if any(k in t for k in ("فرمون", "فيرمون", "pheromone")):
