@@ -29,7 +29,6 @@ except ImportError:
 _GM  = GEMINI_MODEL  # نموذج Gemini — يُقرأ من config.py
 _GU  = f"https://generativelanguage.googleapis.com/v1beta/models/{_GM}:generateContent"
 _OR  = "https://openrouter.ai/api/v1/chat/completions"
-_CO  = "https://api.cohere.ai/v1/generate"
 
 
 def _build_resilient_session(total_retries: int = 0, pool_connections: int = 4, pool_maxsize: int = 10) -> requests.Session:
