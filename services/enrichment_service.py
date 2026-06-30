@@ -111,3 +111,56 @@ def validate_for_make(row: Any) -> tuple[bool, str]:
         return False, "⚠️ سعر المنتج مفقود أو صفر"
     return True, "✅ جاهز للإرسال"
 
+
+# ── أسباب رفض «بوابة الجودة» (مصدر واحد للحقيقة — يُستهلَك في التقرير/الواجهة) ──
+GATE_REASON_PRICE = "سعر ≤ 0"
+GATE_REASON_IMAGE = "لا صورة حقيقية"
+GATE_REASON_DESC = "وصف قصير أو بلا علامة مهووس"
+GATE_REASON_BRAND = "لا ماركة"
+
+
+def gate_reason(row: Any) -> str:
+    """يُعيد سبب رفض «بوابة الجودة» لصف منتج مفقود، أو "" إذا عبر. خالص (لا يعدّل الصف).
+
+    بيان فقط — يطابق منطق ``missing_orchestrator._apply_quality_gate`` تماماً ولا
+    يغيّر القبول/الرفض (#PRESERVED_LOGIC). يُعيد أوّل شرط فاشل بالترتيب:
+      1. ``GATE_REASON_PRICE``  — سعر ≤ 0
+      2. ``GATE_REASON_IMAGE``  — لا صورة حقيقية
+      3. ``GATE_REASON_DESC``   — وصف قصير أو بلا علامة مهووس
+      4. ``GATE_REASON_BRAND``  — لا ماركة
+    """
+    getter = row.get if hasattr(row, "get") else (lambda k, d=None: d)
+
+    # 1) السعر — نفس مفاتيح ودلالة _safe_float في البوابة (فارغ/nan ⇒ 0).
+    price_raw = (
+        getter("سعر_المنافس")
+        or getter("السعر_المقترح")
+        or getter("price")
+        or getter("comp_price")
+        or 0
+    )
+    try:
+        price = (
+            0.0
+            if str(price_raw).strip() in ("", "nan", "None", "NaN")
+            else float(price_raw)
+        )
+    except (ValueError, TypeError):
+        price = 0.0
+    if price <= 0:
+        return GATE_REASON_PRICE
+
+    # عبر الإثراء الكامل (يحترم علم _enriched والثلاثي الذهبي) ⇒ لا سبب رفض.
+    if is_enriched(row):
+        return ""
+
+    # 2-4) أيّ ركن من الإثراء سقط — نفس مفاتيح is_enriched، بترتيب صورة←وصف←ماركة.
+    desc = getter("الوصف") or getter("وصف_AI") or getter("description") or ""
+    image = getter("صورة_المنافس") or getter("صورة المنتج") or getter("image_url") or ""
+    brand = getter("الماركة") or getter("الماركة_الرسمية") or getter("brand") or ""
+    if not is_real_image_url(image):
+        return GATE_REASON_IMAGE
+    if not is_mahwous_description(desc):
+        return GATE_REASON_DESC
+    return GATE_REASON_BRAND
+
