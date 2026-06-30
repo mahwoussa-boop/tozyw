@@ -902,6 +902,7 @@ def send_batch_smart(products: list, batch_type: str = "update",
     sent_count = 0
     fail_count = 0
     error_names = []
+    last_fail_msg = ""   # سبب آخر فشل (يُسرَّب للأعلى بدل «فشل N» الغامض)
 
     for i in range(0, total, batch_size):
         batch = products[i:i + batch_size]
@@ -921,10 +922,12 @@ def send_batch_smart(products: list, batch_type: str = "update",
                     continue
                 else:
                     fail_count += len(batch)
+                    last_fail_msg = str(result.get("message", "") or "")
                     error_names.extend([p.get("name", p.get("منتج_المنافس", "?"))[:30] for p in batch])
-            except Exception:
+            except Exception as exc:
                 if attempt >= max_retries:
                     fail_count += len(batch)
+                    last_fail_msg = f"استثناء: {exc}"
                     error_names.extend([p.get("name", "?")[:30] for p in batch])
                 else:
                     time.sleep(2 * attempt)
@@ -946,6 +949,9 @@ def send_batch_smart(products: list, batch_type: str = "update",
     if fail_count > 0:
         msg_parts.append(f"❌ فشل {fail_count}")
     msg = f"إرسال {total} منتج: {' | '.join(msg_parts)}"
+    # سرِّب سبب الفشل الفعلي (صورة/وصف/ويبهوك) بدل «فشل N» الغامض
+    if fail_count > 0 and last_fail_msg:
+        msg += f" — السبب: {last_fail_msg}"
 
     return {
         "success":  success,
@@ -954,6 +960,7 @@ def send_batch_smart(products: list, batch_type: str = "update",
         "failed":   fail_count,
         "total":    total,
         "errors":   error_names[:20],
+        "fail_reason": last_fail_msg,
     }
 
 
