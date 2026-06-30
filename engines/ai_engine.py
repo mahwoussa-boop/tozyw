@@ -779,12 +779,17 @@ def fetch_fragrantica_info(product_name):
 }}"""
 
     txt = _call_gemini(prompt, grounding=True)
-    if not txt: txt = _call_gemini(prompt)
+    grounded = bool(txt)                       # نجح البحث المؤرَّض (Grounding)؟
+    if not txt:
+        # احتياطي بلا تأريض: النوتات من ذاكرة النموذج ⇒ ثقة منخفضة (قد تُلفَّق).
+        # نُبقيه لئلا يبقى المنتج بلا أي بيانات، لكن نَسِمه `_grounded=False`
+        # ليُعلّمه الحارس للمراجعة بدل نشره صامتاً.
+        txt = _call_gemini(prompt)
     if not txt: return {"success":False}
 
     data = _parse_json(txt)
-    if data: return {"success":True, **data}
-    return {"success":False,"description_ar":txt[:200] if txt else ""}
+    if data: return {"success":True, "_grounded": grounded, **data}
+    return {"success":False, "_grounded": grounded, "description_ar":txt[:200] if txt else ""}
 
 
 # ══ هوية مهووس + سلة — وصف شاعري سعودي (Gemini) ═══════════════════════════
@@ -908,7 +913,7 @@ def auto_infer_category(product_name: str, gender_hint: str = "") -> str:
         return "العطور > عطور رجالية"
     if any(x in s for x in ("للجنسين", "unisex", "الجنسين")):
         return "العطور > عطور للجنسين"
-    return "العطور > عطور رجالية"
+    return "العطور > عطور للجنسين"  # مجهول الجنس ⇒ محايد لا «رجالية» مفروضة
 
 
 # ══ خبير وصف مهووس — توليد لوصف سلة + SEO ══════════════════════════════════

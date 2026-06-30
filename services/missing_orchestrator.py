@@ -317,6 +317,9 @@ class MissingProductsOrchestrator:
             frag_data = self._fetch_fragrantica_safe(pname)
             if frag_data.get("success"):
                 _merge_frag(enriched, frag_data)
+                # علم التأريض: نوتات من بحث مؤرَّض (موثوق) أو احتياطي AI (ثقة
+                # منخفضة) ⇒ يقرؤه حارس البوابة assess_notes_quality للمراجعة.
+                enriched["_notes_grounded"] = bool(frag_data.get("_grounded", False))
                 logger.debug("🌸 إثراء Fragrantica ناجح: «%s»", pname[:40])
 
         # ── 2. حل الماركة ─────────────────────────────────────────────
