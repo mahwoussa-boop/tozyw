@@ -46,6 +46,7 @@ class OrchestratorReport:
     enriched_failed: int = 0
     gate_passed: int = 0
     gate_rejected: int = 0
+    gate_reasons: Dict[str, int] = field(default_factory=dict)
     exported_count: int = 0
     export_target: str = ""
     export_result: Dict[str, Any] = field(default_factory=dict)
@@ -63,6 +64,8 @@ class OrchestratorReport:
             f"✅ عبر البوابة: {self.gate_passed}  |  🚫 مرفوض: {self.gate_rejected}",
             f"📤 تم التصدير: {self.exported_count}  |  الوجهة: {self.export_target}",
         ]
+        if self.gate_rejected and self.gate_reasons:
+            lines.append(_format_gate_reasons(self.gate_reasons))
         if self.errors:
             lines.append(f"⚠️  أخطاء: {len(self.errors)}")
         return "\n".join(lines)
@@ -230,14 +233,17 @@ class MissingProductsOrchestrator:
         gate_passed, gate_rejected = self._apply_quality_gate(enriched)
         report.gate_passed = len(gate_passed)
         report.gate_rejected = len(gate_rejected)
+        report.gate_reasons = _gate_reason_counts(gate_rejected)
         logger.info(
             "✅ بوابة الجودة: %d عبر | %d مرفوض",
             len(gate_passed), len(gate_rejected),
         )
+        if gate_rejected:
+            logger.info(_format_gate_reasons(report.gate_reasons))
 
         if not gate_passed:
             report.finished_at = _now()
-            report.errors.append("لا منتجات عبرت بوابة الجودة — تحقق من الوصف والصورة والماركة")
+            report.errors.append(_format_gate_reasons(report.gate_reasons))
             return report
 
         # ── المرحلة 4: التصدير ────────────────────────────────────────
@@ -535,7 +541,7 @@ class MissingProductsOrchestrator:
         Returns:
             (passed_list, rejected_list)
         """
-        from services.enrichment_service import is_enriched
+        from services.enrichment_service import is_enriched, gate_reason, GATE_REASON_PRICE
 
         passed, rejected = [], []
         for p in products:
@@ -548,6 +554,7 @@ class MissingProductsOrchestrator:
                 or 0,
             )
             if price <= 0:
+                p["_gate_reason"] = GATE_REASON_PRICE
                 rejected.append(p)
                 logger.debug("🚫 مرفوض (سعر ≤ 0): «%s»", _get_name(p)[:40])
                 continue
@@ -555,8 +562,9 @@ class MissingProductsOrchestrator:
             if is_enriched(p):
                 passed.append(p)
             else:
+                p["_gate_reason"] = gate_reason(p)
                 rejected.append(p)
-                logger.debug("🚫 مرفوض (بوابة الجودة): «%s»", _get_name(p)[:40])
+                logger.debug("🚫 مرفوض (%s): «%s»", p["_gate_reason"], _get_name(p)[:40])
 
         return passed, rejected
 
@@ -777,6 +785,38 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return float(val)
     except (ValueError, TypeError):
         return default
+
+
+def _gate_reason_counts(rejected: List[Dict]) -> Dict[str, int]:
+    """عدّاد أسباب رفض البوابة (لكل سبب) من قائمة المرفوضات — مفاتيحه الأسباب الأربعة."""
+    from services.enrichment_service import (
+        GATE_REASON_IMAGE, GATE_REASON_BRAND, GATE_REASON_DESC, GATE_REASON_PRICE,
+    )
+    counts = {
+        GATE_REASON_IMAGE: 0,
+        GATE_REASON_BRAND: 0,
+        GATE_REASON_DESC: 0,
+        GATE_REASON_PRICE: 0,
+    }
+    for p in rejected:
+        r = p.get("_gate_reason", "")
+        if r in counts:
+            counts[r] += 1
+    return counts
+
+
+def _format_gate_reasons(counts: Dict[str, int]) -> str:
+    """نص تفصيلي لأسباب الرفض (للتقرير وواجهة الإرسال) — يستبدل الرسالة العامة."""
+    from services.enrichment_service import (
+        GATE_REASON_IMAGE, GATE_REASON_BRAND, GATE_REASON_DESC, GATE_REASON_PRICE,
+    )
+    return (
+        "❌ لم يعبر البوابة: "
+        f"{counts.get(GATE_REASON_IMAGE, 0)} لا صورة · "
+        f"{counts.get(GATE_REASON_BRAND, 0)} لا ماركة · "
+        f"{counts.get(GATE_REASON_DESC, 0)} وصف قصير · "
+        f"{counts.get(GATE_REASON_PRICE, 0)} سعر صفر"
+    )
 
 
 def _merge_frag(target: Dict, frag: Dict) -> None:
