@@ -3068,11 +3068,6 @@ def find_missing_products(our_df, comp_dfs):
             if len(w) >= 3:  # ← 3 بدل 4 لاستيعاب كلمات عربية قصيرة
                 _word_idx.setdefault(w, []).append(p)
 
-    def _word_overlap(a, b):
-        sa = set(a.split()); sb = set(b.split())
-        if not sa or not sb: return 0
-        return len(sa & sb) / len(sa | sb) * 100
-
     def _score_pair(cn, on, c_pline, o_pline):
         """
         cn/on هما النسختان العنيفتان (normalize_aggressive).
