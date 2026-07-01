@@ -47,6 +47,33 @@ def _container() -> Container:
     return build_container()
 
 
+def _populate_our_catalog(our_df: Any) -> None:
+    """يملأ جدول ``our_catalog`` من كتالوجنا المرفوع كي يعمل مطابق الملكية
+    «لديك/ليس لديك» على مرجع حقيقي (بدونه يظهر كل منتج منافس «ليس لديك»).
+
+    بيان-بيانات فقط: لا يغيّر منطق المطابقة ولا بطاقة «ليس لديك» — يملأ المصدر.
+    يستخرج الأعمدة الفعلية عبر ``name_column`` وثوابت الكتالوج (لا يفترض الأسماء)؛
+    إن غاب عمود الاسم لا يُدرِج شيئاً (كي لا يُفسد الجدول). أخطاؤه لا تُفشل الرفع.
+    """
+    try:
+        from conf.constants import COL_OUR_ID, COL_OUR_PRICE
+        from services.catalog_service import name_column
+        from utils.db_manager import upsert_our_catalog
+
+        ncol = name_column(our_df)
+        if not ncol or ncol not in our_df.columns:
+            return  # لا عمود اسم موثوق ⇒ لا إدراج (حارس ضد ملء فراغات)
+        upsert_our_catalog(
+            our_df,
+            name_col=ncol,
+            id_col=(COL_OUR_ID if COL_OUR_ID in our_df.columns else ""),
+            price_col=(COL_OUR_PRICE if COL_OUR_PRICE in our_df.columns else ""),
+        )
+    except Exception as exc:  # الملء مساعد؛ فشله لا يوقف التحليل/الرفع
+        import logging
+        logging.getLogger(__name__).warning("تعذّر ملء our_catalog: %s", exc)
+
+
 def _make_analyze(
     state: AppState, store: StateStore, container: Container,
 ) -> Callable[[Any], None]:
@@ -65,6 +92,8 @@ def _make_analyze(
                 # مرجع فحص الماركات = ماركات متجرنا الحقيقية (دقّة فحص «ماركة مفقودة»)
                 from services.brand_manager import save_store_brands
                 save_store_brands(our_df)
+                # ملء our_catalog من نفس الكتالوج ليعمل مطابق الملكية على مرجع حقيقي.
+                _populate_our_catalog(our_df)
                 missing_df, mstats = run_missing_analysis(container, our_df)
             state.missing_df = missing_df
 
