@@ -240,6 +240,9 @@ class MissingProductsOrchestrator:
         )
         if gate_rejected:
             logger.info(_format_gate_reasons(report.gate_reasons))
+            _traces = _format_gate_traces(gate_rejected)
+            if _traces:
+                logger.info("تفصيل أسباب الإثراء:\n%s", _traces)
 
         if not gate_passed:
             report.finished_at = _now()
@@ -350,6 +353,11 @@ class MissingProductsOrchestrator:
         # عبر منتجٌ ناقصٌ بوابةَ الجودة لمجرّد مروره بخط الإثراء.
         from services.enrichment_service import is_enriched
         enriched["_enriched"] = is_enriched(enriched)
+
+        # تتبّع «لماذا غاب الحقل» (بيان فقط — لا يغيّر الإثراء ولا is_enriched).
+        trace = _build_enrich_trace(enriched, frag_data, self._enrich_ai)
+        if trace:
+            enriched["_enrich_trace"] = trace
         return enriched
 
     def _fetch_fragrantica_safe(self, product_name: str) -> Dict:
@@ -359,7 +367,7 @@ class MissingProductsOrchestrator:
             return fetch_fragrantica_info(product_name) or {}
         except Exception as exc:
             logger.warning("⚠️ فشل Fragrantica لـ «%s»: %s", product_name[:40], exc)
-            return {"success": False}
+            return {"success": False, "_error": str(exc)[:120]}
 
     def _resolve_brand(self, product: Dict, pname: str) -> str:
         """حل الماركة: من الحقل → BrandManager → استخراج من الاسم."""
@@ -564,7 +572,7 @@ class MissingProductsOrchestrator:
             else:
                 p["_gate_reason"] = gate_reason(p)
                 rejected.append(p)
-                logger.debug("🚫 مرفوض (%s): «%s»", p["_gate_reason"], _get_name(p)[:40])
+                logger.debug("🚫 مرفوض (%s): «%s»", _gate_reason_detail(p), _get_name(p)[:40])
 
         return passed, rejected
 
@@ -817,6 +825,97 @@ def _format_gate_reasons(counts: Dict[str, int]) -> str:
         f"{counts.get(GATE_REASON_DESC, 0)} وصف قصير · "
         f"{counts.get(GATE_REASON_PRICE, 0)} سعر صفر"
     )
+
+
+def _build_enrich_trace(enriched: Dict, frag_data: Dict, enrich_ai: bool) -> Dict[str, str]:
+    """يصف سبب غياب كل حقل بعد خط الإثراء — بيان فقط، لا يغيّر أي منطق إثراء.
+
+    يفحص نتيجة الإثراء (Fragrantica + إسناد الصورة + الماركة + الوصف الذهبي)
+    ويُرجع ``{field: reason}`` للحقول الناقصة فقط؛ النجاح الكامل ⇒ dict فارغ.
+    المفاتيح: image / notes / brand / desc — تُقرأ بجانب سبب البوابة في التقرير.
+    """
+    from services.enrichment_service import is_mahwous_description
+
+    trace: Dict[str, str] = {}
+    frag_ok = bool(frag_data.get("success"))
+    frag_err = str(frag_data.get("_error") or "").strip()
+
+    def _src_reason(no_field_msg: str) -> str:
+        if not enrich_ai:
+            return "الإثراء AI معطّل"
+        if not frag_ok:
+            return f"فشل جلب المصدر: {frag_err}" if frag_err else "فشل جلب المصدر (Fragrantica)"
+        return no_field_msg
+
+    # صورة (نفس مفاتيح is_enriched)
+    image = str(
+        enriched.get("صورة_المنافس") or enriched.get("صورة المنتج")
+        or enriched.get("image_url") or ""
+    ).strip()
+    if not image:
+        trace["image"] = _src_reason("المصدر لم يُرجع صورة")
+
+    # نوتات (تغذّي الوصف الذهبي)
+    has_notes = any(
+        str(enriched.get(k, "")).strip()
+        for k in ("top_notes", "heart_notes", "base_notes")
+    )
+    if not has_notes:
+        trace["notes"] = _src_reason("المصدر لم يُرجع نوتات")
+
+    # ماركة (نفس مفاتيح is_enriched)
+    brand = str(
+        enriched.get("الماركة") or enriched.get("الماركة_الرسمية")
+        or enriched.get("brand") or ""
+    ).strip()
+    if not brand:
+        trace["brand"] = "تعذّرت مطابقة الماركة ولم تُستخرَج من الاسم"
+
+    # وصف بتنسيق مهووس
+    desc = str(enriched.get("الوصف") or enriched.get("وصف_AI") or "")
+    if not is_mahwous_description(desc):
+        price = _safe_float(
+            enriched.get("سعر_المنافس") or enriched.get("السعر_المقترح")
+            or enriched.get("price") or 0
+        )
+        if not has_notes:
+            trace["desc"] = "لا نوتات لبناء الوصف الذهبي"
+        elif enrich_ai and price <= 0:
+            trace["desc"] = "لا سعر ⇒ تخطّي توليد الوصف بالذكاء"
+        elif not enrich_ai:
+            trace["desc"] = "القالب لم ينتج تنسيق مهووس (الذكاء معطّل)"
+        else:
+            trace["desc"] = "فشل توليد الوصف الذهبي"
+    return trace
+
+
+def _gate_reason_detail(p: Dict) -> str:
+    """يدمج سبب البوابة مع تتبّع الإثراء المقابل: «لا صورة حقيقية ← المصدر لم يُرجع صورة»."""
+    from services.enrichment_service import (
+        GATE_REASON_IMAGE, GATE_REASON_DESC, GATE_REASON_BRAND,
+    )
+    reason = str(p.get("_gate_reason", "")).strip()
+    trace = p.get("_enrich_trace") or {}
+    key = {
+        GATE_REASON_IMAGE: "image",
+        GATE_REASON_DESC: "desc",
+        GATE_REASON_BRAND: "brand",
+    }.get(reason)
+    detail = trace.get(key) if key else ""
+    return f"{reason} ← {detail}" if detail else reason
+
+
+def _format_gate_traces(rejected: List[Dict]) -> str:
+    """أسطر «سبب البوابة ← سبب الإثراء» المميّزة مع عددها (تشخيص الصندوق الزجاجي)."""
+    pairs: Dict[str, int] = {}
+    for p in rejected:
+        detail = _gate_reason_detail(p)
+        if "←" in detail:  # فقط ما اقترن بتتبّع إثراء
+            pairs[detail] = pairs.get(detail, 0) + 1
+    if not pairs:
+        return ""
+    ordered = sorted(pairs.items(), key=lambda kv: kv[1], reverse=True)
+    return "\n".join(f"   ↳ {pair} ({n})" for pair, n in ordered)
 
 
 def _merge_frag(target: Dict, frag: Dict) -> None:
