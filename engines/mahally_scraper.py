@@ -70,6 +70,49 @@ _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 COMPETITORS_JSON = os.path.join(_DATA_DIR, "competitors_list_v30.json")
 
 
+# ── طبقة تسجيل إشارات الطلب (تحوّلات التوفّر/السعر عبر الزمن) ────────────────
+_PRICE_EVENT_MIN_PCT = 2.0  # عتبة تغيّر السعر لتسجيل حدث (≥ %2)
+
+
+def _log_signal_events(cur, competitor, norm_name, run_at,
+                       old_avail, new_avail, old_price, new_price):
+    """طبقة تسجيل بحتة: تُدرِج أحداث تحوّل التوفّر/السعر في ``product_signal_events``.
+
+    لا تمسّ منطق الكشط/الحفظ/OOS ولا أعمدة competitor_products_store — تقارن
+    القديم بالجديد وتسجّل التحوّل فقط (المنتجات غير المتغيّرة ⇒ لا إدراج):
+      • ``stock_out``      (توفّر 1 → 0)
+      • ``back_in_stock``  (توفّر 0 → 1)
+      • ``price_up`` / ``price_down`` (تغيّر السعر ≥ %2)
+
+    آمنة: كل شيء داخل try/except فلا تُفشل الكشط أبداً.
+    """
+    try:
+        oa = 1 if old_avail else 0
+        na = 1 if new_avail else 0
+        events: list = []
+        if oa == 1 and na == 0:
+            events.append(("stock_out", float(oa), float(na)))
+        elif oa == 0 and na == 1:
+            events.append(("back_in_stock", float(oa), float(na)))
+
+        op = float(old_price or 0)
+        npr = float(new_price or 0)
+        if op > 0 and npr > 0:
+            pct = abs(npr - op) / op * 100.0
+            if pct >= _PRICE_EVENT_MIN_PCT:
+                events.append(("price_up" if npr > op else "price_down", op, npr))
+
+        for event, ov, nv in events:
+            cur.execute(
+                "INSERT INTO product_signal_events "
+                "(competitor, norm_name, run_at, event, old_val, new_val) "
+                "VALUES (?,?,?,?,?,?)",
+                (competitor, norm_name, run_at, event, ov, nv),
+            )
+    except Exception as exc:
+        log.debug("signal-event skipped for '%s': %s", str(norm_name or "")[:30], exc)
+
+
 class MahallyScraper:
     """
     محرك كشط احترافي لاستخراج بيانات المنتجات من متاجر mahally.com.
@@ -376,6 +419,22 @@ class MahallyScraper:
                 oos_count INTEGER DEFAULT 0
             )
         """)
+        # أحداث إشارة الطلب: تحوّلات التوفّر/السعر عبر الزمن (تسجيل خفيف — تحوّلات فقط).
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS product_signal_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                competitor TEXT NOT NULL,
+                norm_name TEXT NOT NULL,
+                run_at TEXT NOT NULL,
+                event TEXT NOT NULL,
+                old_val REAL,
+                new_val REAL
+            )
+        """)
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_pse_norm_run "
+            "ON product_signal_events(norm_name, run_at)"
+        )
         # إضافة أعمدة جديدة إذا لم تكن موجودة (ترقية DB)
         for col_def in [
             ("first_seen_at", "TEXT DEFAULT (datetime('now','localtime'))"),
@@ -430,7 +489,7 @@ class MahallyScraper:
             avail = 1 if p.get("availability", True) else 0
             try:
                 existing = cur.execute(
-                    "SELECT id FROM competitor_products_store "
+                    "SELECT id, price, availability FROM competitor_products_store "
                     "WHERE competitor=? AND norm_name=?",
                     (competitor_name, norm),
                 ).fetchone()
@@ -464,6 +523,12 @@ class MahallyScraper:
                             p.get("sku", ""), row_id,
                             row_id,
                         ),
+                    )
+                    # طبقة تسجيل (بعد الحفظ، لا تمسّه): أحداث تحوّل التوفّر/السعر.
+                    _log_signal_events(
+                        cur, competitor_name, norm, run_start,
+                        old_avail=existing[2], new_avail=avail,
+                        old_price=existing[1], new_price=p["price"],
                     )
                 else:
                     cur.execute(
