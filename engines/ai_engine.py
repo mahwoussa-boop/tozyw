@@ -781,10 +781,15 @@ def fetch_fragrantica_info(product_name):
     txt = _call_gemini(prompt, grounding=True)
     grounded = bool(txt)                       # نجح البحث المؤرَّض (Grounding)؟
     if not txt:
-        # احتياطي بلا تأريض: النوتات من ذاكرة النموذج ⇒ ثقة منخفضة (قد تُلفَّق).
+        # احتياطي 1 بلا تأريض: النوتات من ذاكرة النموذج ⇒ ثقة منخفضة (قد تُلفَّق).
         # نُبقيه لئلا يبقى المنتج بلا أي بيانات، لكن نَسِمه `_grounded=False`
         # ليُعلّمه الحارس للمراجعة بدل نشره صامتاً.
         txt = _call_gemini(prompt)
+    if not txt:
+        # احتياطي 2: OpenRouter (مفتاح متوفّر) — يرفع تغطية النفحات للعطور النيش
+        # التي لا يجدها تأريض Gemini. كذلك ذاكرة نموذج ⇒ يبقى `_grounded=False`
+        # فيحجزه حارس البوابة (assess_notes_quality) للمراجعة قبل النشر (لا اختلاق صامت).
+        txt = _call_openrouter(prompt)
     if not txt: return {"success":False}
 
     data = _parse_json(txt)
