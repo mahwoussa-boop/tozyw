@@ -25,7 +25,7 @@ from services.scraper_service import ScraperService
 from ui.components.comparison_card import build_missing_card_html, comparison_card_css
 from ui.components.page_header import render_page_header, section_accent
 from ui.components.pagination import paginate, render_pagination
-from ui.state_manager import AppState
+from ui.state_manager import AppState, row_image_url
 
 _NEW = "#10B981"   # لون «جديد»
 _OOS = "#EF4444"   # لون «نفذت»
@@ -159,7 +159,7 @@ def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str,
             state.log_action(
                 key=key, name=name, action="تجهيز وإرسال (جديد المنافسين)",
                 detail=f"إثراء تلقائي + إرسال بسعر {price:,.0f} ر.س ← Make",
-                kind="missing",
+                kind="missing", image=row_image_url(row),
             )
             state.persist_results()
         st.rerun()
@@ -187,6 +187,7 @@ def _hide_product(st: Any, state: AppState, rowd: dict) -> None:
     state.log_action(
         key=name, name=name, action="تجاهل/إخفاء",
         detail="أُزيل من «جديد المنافسين»", kind="hidden",
+        image=row_image_url(rowd),
     )
     state.persist_results()
     st.rerun()

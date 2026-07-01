@@ -26,6 +26,25 @@ _SNAPSHOT_PATH = DATA_DIR / "ui_session.pkl"
 _JUNK_LINK_TOKENS = frozenset({"", "nan", "none", "null", "na", "0", "-"})
 
 
+def row_image_url(row: Any) -> str:
+    """أول رابط صورة صالح من صفّ منتج (نفس مفاتيح الإرسال:
+    ``صورة_المنافس`` / ``صورة المنتج`` / ``image_url``). خالص — يعيد "" إن غاب.
+
+    يُمرَّر إلى ``log_action(image=...)`` كي تعرض بطاقة «تمت المعالجة» صورة المنتج.
+    """
+    get = getattr(row, "get", None)
+    if not callable(get):
+        return ""
+    for k in ("صورة_المنافس", "صورة المنتج", "image_url"):
+        v = get(k)
+        if v is None:
+            continue
+        s = str(v).strip()
+        if s and s.lower() not in ("nan", "none"):
+            return s
+    return ""
+
+
 def stable_key(product_name: str) -> str:
     """مفتاح حذف ناعم مستقرّ لمنتج. #PRESERVED_LOGIC softdel_{product_name}."""
     return f"softdel_{str(product_name).strip()}"
@@ -113,12 +132,14 @@ class AppState:
     # ── سجلّ الإجراءات (لصفحة «تمت المعالجة» مع تفصيل التعديل) ──
     def log_action(
         self, *, key: str, name: str, action: str, detail: str = "", kind: str = "",
-        row_data: dict | None = None,
+        row_data: dict | None = None, image: str = "",
     ) -> None:
         """يسجّل إجراءً منفّذاً على منتج (أحدث أولاً، بلا تكرار لنفس المفتاح+الإجراء).
 
         ``kind`` ∈ {price, missing, hidden} يحدّد كيفية التراجع. لا انهيار على قيمة فارغة.
         ``row_data`` بيانات بصرية اختيارية: {image, price, brand, section, comp_name, comp_price}.
+        ``image`` رابط صورة المنتج — يُخزَّن في ``row_data["image"]`` لتعرضه بطاقة
+        «تمت المعالجة»؛ إن غاب تبقى الأيقونة الافتراضية (لا كسر).
         """
         from datetime import datetime
 
@@ -132,8 +153,11 @@ class AppState:
             "detail": str(detail), "kind": str(kind),
             "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
-        if row_data and isinstance(row_data, dict):
-            entry["row_data"] = row_data
+        rd = dict(row_data) if isinstance(row_data, dict) else {}
+        if image and not rd.get("image"):
+            rd["image"] = str(image)
+        if rd:
+            entry["row_data"] = rd
         self.processed_log.insert(0, entry)
 
     def remove_log(self, key: str) -> None:
