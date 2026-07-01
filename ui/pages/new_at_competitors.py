@@ -252,6 +252,65 @@ def _feed(st: Any, mode: str, sig: str, rows: list, matcher) -> list:
     return data
 
 
+# ── فلتر الملكية (طبقة عرض/تصفية فقط على feed المحسوب أصلاً) ──────────────────
+_OWNERSHIP_FILTER_OPTIONS = ["missing", "review", "owned", ""]  # "" = الكل
+_OWNERSHIP_FILTER_LABELS = {
+    "missing": "غير متوفّرة", "review": "محتمل", "owned": "لديك", "": "الكل",
+}
+
+
+def filter_feed_by_ownership(feed: list, ownership: str) -> list:
+    """يرشّح feed حسب ``KEY_OWNERSHIP``. ``""`` ⇒ الكل. خالص (لا يعدّل feed).
+
+    صفوف بلا قرار ملكية تظهر في «الكل» فقط (لا تُطابِق فئة محدّدة).
+    """
+    if not ownership:
+        return list(feed)
+    return [
+        r for r in feed
+        if (r.get(KEY_OWNERSHIP) if hasattr(r, "get") else None) == ownership
+    ]
+
+
+def _ownership_counts(feed: list) -> dict:
+    """عدّاد ``{missing, review, owned}`` من feed. خالص."""
+    counts = {"missing": 0, "review": 0, "owned": 0}
+    for r in feed:
+        o = r.get(KEY_OWNERSHIP) if hasattr(r, "get") else None
+        if o in counts:
+            counts[o] += 1
+    return counts
+
+
+def _feed_has_ownership(feed: list) -> bool:
+    """هل يحمل أي صفّ قرار ملكية؟ (وإلا نعرض الكل بلا فلتر — لا كسر)."""
+    return any(hasattr(r, "get") and r.get(KEY_OWNERSHIP) for r in feed)
+
+
+def _apply_ownership_filter(st: Any, feed: list) -> list:
+    """يعرض عنصر تصفية الملكية ويرشّح feed. مطوَّق تماماً: أي خطأ أو غياب قرارات
+    ملكية ⇒ يُعيد feed كما هو (يظهر الكل، لا كسر). لا يمسّ بيانات ولا منطق إرسال."""
+    try:
+        if not _feed_has_ownership(feed):
+            return feed
+        counts = _ownership_counts(feed)
+        total = len(feed)
+
+        def _fmt(v: str) -> str:
+            if v == "":
+                return f"الكل ({total})"
+            return f"{_OWNERSHIP_FILTER_LABELS[v]} ({counts.get(v, 0)})"
+
+        selected = st.radio(
+            "عرض حسب الملكية", _OWNERSHIP_FILTER_OPTIONS, index=0,
+            format_func=_fmt, horizontal=True,
+            key="nac_own_filter", label_visibility="collapsed",
+        )
+        return filter_feed_by_ownership(feed, selected)
+    except Exception:
+        return feed
+
+
 def render(state: AppState, scraper: ScraperService) -> None:
     """يعرض «جديد عند المنافسين» موحّداً (تجميع + ملكية + بطاقة مشتركة)."""
     import streamlit as st
@@ -307,6 +366,13 @@ def render(state: AppState, scraper: ScraperService) -> None:
     if not feed:
         st.info("لا منتجات لعرضها بعد التجميع.")
         return
+
+    # ── فلتر الملكية (وضع «جديد»: يرى المالك «غير متوفّرة» افتراضياً = ما يستحقّ الإضافة) ──
+    if mode == "new":
+        feed = _apply_ownership_filter(st, feed)
+        if not feed:
+            st.info("لا منتجات في هذه الفئة — بدّل الفلتر أعلاه.")
+            return
 
     df = pd.DataFrame(feed)
     page = int(st.session_state.get("nac_page", 1))
