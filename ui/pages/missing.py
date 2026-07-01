@@ -26,7 +26,7 @@ from ui.components.salla_export import render_salla_export
 from ui.components.card_actions import render_ai_verify
 from ui.components.action_bar import render_action_bar
 from core.enums import ActionType
-from ui.state_manager import AppState
+from ui.state_manager import AppState, row_image_url
 
 _CONF_COL = "مستوى_الثقة"
 _LEVEL_GREEN = "green"     # مؤكد مفقود
@@ -546,6 +546,7 @@ def _render_interactive_card(
                 state.log_action(
                     key=name, name=name, action="تجاهل/إخفاء",
                     detail="أُزيل من المفقودات", kind="hidden",
+                    image=row_image_url(row),
                 )
                 state.persist_results()
                 st.rerun()
@@ -617,7 +618,7 @@ def _enrich_and_send_single(
             state.log_action(
                 key=key, name=pname, action="تجهيز وإرسال (مفقود)",
                 detail=f"إثراء تلقائي + إرسال بسعر {price:,.0f} ر.س ← Make",
-                kind="missing",
+                kind="missing", image=row_image_url(row),
             )
             state.persist_results()
         st.rerun()
