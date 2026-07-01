@@ -128,8 +128,62 @@ def active_missing(df: pd.DataFrame, state: AppState) -> pd.DataFrame:
     return df[~drop]
 
 
-def smart_sort(df: pd.DataFrame) -> pd.DataFrame:
-    """فرز ذكي: المؤكدة (green) أولاً، ثم مراجعة، ثم الباقي. داخل كل فئة: الأرخص أولاً."""
+# ── طبقة أولوية «للقراءة فقط»: الحضور (عدد المنافسين) كإشارة استحقاق للإضافة ──
+_PRESENCE_COL = "_حضور_المنافسين"   # عمود عرض/فرز عابر (لا يمسّ بيانات المصدر)
+_presence_cache: dict = {}
+_presence_loaded = False
+
+
+def _competitor_presence(force: bool = False) -> dict:
+    """خريطة ``{norm_name: عدد المنافسين المميّزين}`` من competitor_products_store.
+
+    دفعة واحدة مُخبّأة في الذاكرة (لا استعلام لكل صف). آمنة تماماً: تُرجِع ``{}``
+    عند أي خطأ (قاعدة غائبة/مقفلة) فلا تكسر صفحة المفقودات.
+    """
+    global _presence_loaded
+    if _presence_loaded and not force:
+        return _presence_cache
+    try:
+        import sqlite3
+        import utils.db_manager as _dbm
+        conn = sqlite3.connect(_dbm.DB_PATH)
+        try:
+            # COUNT(*) == COUNT(DISTINCT competitor) لأن UNIQUE(competitor, norm_name)
+            # يمنع تكرار المنافس لنفس norm_name — لكنه أسرع ~26× (يستخدم فهرس norm_name).
+            rows = conn.execute(
+                "SELECT norm_name, COUNT(*) "
+                "FROM competitor_products_store GROUP BY norm_name"
+            ).fetchall()
+        finally:
+            conn.close()
+        _presence_cache.clear()
+        _presence_cache.update({r[0]: int(r[1]) for r in rows if r[0]})
+        _presence_loaded = True
+    except Exception:
+        return {}
+    return _presence_cache
+
+
+def _presence_badge(n: Any) -> str:
+    """نص شارة الأولوية (عرض فقط). يظهر فقط حين الحضور ≥2 (إشارة تمايز حقيقية)."""
+    try:
+        n = int(n or 0)
+    except (TypeError, ValueError):
+        return ""
+    return f"⚡ موجود عند {n} منافسين" if n >= 2 else ""
+
+
+def smart_sort(df: pd.DataFrame, presence: Optional[dict] = None) -> pd.DataFrame:
+    """فرز ذكي + طبقة أولوية «للقراءة فقط».
+
+    المفتاح الأساسي للأولوية: **الحضور** (عدد المنافسين الذين يبيعون المنتج)
+    تنازلياً — الأكثر حضوراً = الأكثر استحقاقاً للإضافة. ثم الثقة (green→review→
+    أخرى)، ثم الأرخص. الحضور يُقرأ من competitor_products_store (عبر norm_name)
+    مع ``عدد_المنافسين`` احتياطاً للصفوف غير المطابقة (كي لا يُدفَع منتجٌ للأسفل خطأً).
+
+    آمنة تماماً: أي غياب/خطأ في مصدر الحضور ⇒ العودة للفرز القديم (ثقة ثم سعر)
+    دون كسر. لا تُغيّر بيانات المصدر (df.copy) — الترتيب البصري فقط.
+    """
     if df is None or df.empty or _CONF_COL not in df.columns:
         return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
     # ترتيب الثقة: green=0 (أولاً)، review=1، أخرى=2
@@ -138,15 +192,35 @@ def smart_sort(df: pd.DataFrame) -> pd.DataFrame:
     df["_sort_conf"] = conf.map(
         lambda v: 0 if v == _LEVEL_GREEN else (1 if v == _LEVEL_REVIEW else 2)
     )
-    # الأرخص أولاً داخل كل فئة
     price_col = "سعر_المنافس"
-    if price_col in df.columns:
+    has_price = price_col in df.columns
+    if has_price:
         df["_sort_price"] = pd.to_numeric(df[price_col], errors="coerce").fillna(9e9)
-        df = df.sort_values(["_sort_conf", "_sort_price"], ascending=[True, True])
-        df = df.drop(columns=["_sort_conf", "_sort_price"])
-    else:
-        df = df.sort_values("_sort_conf")
-        df = df.drop(columns=["_sort_conf"])
+
+    # ── طبقة الأولوية (قراءة فقط، مطوَّقة): الحضور من DB + احتياطي عدد_المنافسين ──
+    has_presence = False
+    try:
+        pres = presence if presence is not None else _competitor_presence()
+        if pres and "منتج_المنافس" in df.columns:
+            from engines.mahally_scraper import MahallyScraper
+            agg = pd.to_numeric(
+                df.get("عدد_المنافسين", 0), errors="coerce",
+            ).fillna(0).astype(int)
+            keys = df["منتج_المنافس"].astype(str).map(MahallyScraper.normalize)
+            df[_PRESENCE_COL] = [
+                int(pres.get(k, 0) or a) for k, a in zip(keys, agg)
+            ]
+            has_presence = True
+    except Exception:
+        has_presence = False  # مصدر الحضور غائب/معطوب ⇒ الفرز القديم
+
+    sort_cols = ([_PRESENCE_COL] if has_presence else []) + ["_sort_conf"]
+    ascending = ([False] if has_presence else []) + [True]
+    if has_price:
+        sort_cols.append("_sort_price")
+        ascending.append(True)
+    df = df.sort_values(sort_cols, ascending=ascending, kind="stable")
+    df = df.drop(columns=["_sort_conf"] + (["_sort_price"] if has_price else []))
     return df.reset_index(drop=True)
 
 
@@ -411,6 +485,12 @@ def _render_interactive_card(
 
     with col_card:
         render_missing_card(row)
+        # شارة سبب الأولوية (عرض فقط): «⚡ موجود عند N منافسين» حين الحضور ≥2.
+        _badge = _presence_badge(
+            row.get(_PRESENCE_COL, 0) if hasattr(row, "get") else 0,
+        )
+        if _badge:
+            st.caption(_badge)
 
     # ── صف 2: أدوات التحكم أسفل البطاقة ──
     comp_price = 0.0
