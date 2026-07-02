@@ -42,6 +42,7 @@ _CARE_BRANDS = (
 _MAKEUP_BRANDS = (
     "maybelline", "ميبلين", "mac", "هدى بيوتي", "huda", "nars", "نارس",
     "ريميل", "rimmel", "essence", "ايسنس", "wet n wild", "بورجوا", "bourjois",
+    "نوت", "note",
 )
 
 # ── كلمات الأنواع ──────────────────────────────────────────────────────────
@@ -51,6 +52,7 @@ _MAKEUP = (
     "كونسيلر", "بلاشر", "خدود", "هايلايتر", "برونزر", "ظلال", "اي شادو",
     "مناكير", "طلاء اظافر", "lipstick", "mascara", "eyeliner", "foundation",
     "concealer", "blush", "highlighter", "bronzer", "eyeshadow", "makeup", "nail",
+    "بي بي كريم", "bb cream", "سي سي كريم", "cc cream", "كريم أساس", "كريم اساس",
 )
 # عناية الشعر (علاج/تغذية) — تذهب إلى «العناية»
 _HAIR_CARE = (

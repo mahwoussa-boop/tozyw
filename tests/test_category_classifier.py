@@ -95,3 +95,18 @@ _REAL_STORE_CATEGORIES = frozenset({
 def test_every_output_is_a_real_store_category(name, brand) -> None:
     out = classify_category(name, brand=brand)
     assert out in _REAL_STORE_CATEGORIES, f"تصنيف غير موجود في المتجر: {out!r} ⇒ 422"
+
+
+@pytest.mark.parametrize("name,brand,expected", [
+    # مستحضرات كانت تسقط خطأً إلى «العطور» (بي بي/سي سي كريم، كريم أساس، ماركة نوت)
+    ("بي بي كريم مضاد للعيوب من نوت - 04 ميد", "", "مكياج"),
+    ("دييجو دالا بالما كريم أساس جيشا", "", "مكياج"),
+    ("عطر تجريبي", "نوت", "مكياج"),
+    ("عطر تجريبي", "NOTE", "مكياج"),
+    # حرّاس الثبات: عطور حقيقية تبقى عطوراً (فحص الماركة على حقل brand حصراً)
+    ("عطر بنتلي ابسولو او دو بارفيوم 100مل", "", "العطور"),
+    ("ديور سوفاج 100مل", "", "العطور"),
+    ("عطر بلاك نوت", "", "العطور"),   # «نوت» في الاسم لا الماركة ⇒ يبقى عطراً
+])
+def test_cosmetics_bb_cream_and_note_brand(name, brand, expected) -> None:
+    assert classify_category(name, brand=brand) == expected
