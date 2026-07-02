@@ -2429,16 +2429,18 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
     else:
         risk = "🟢 منخفض"
 
+    # حارس الرابط (خطوة ج): الفحص الهيكلي يُحسب مرّة ويخدم القرار وكتابة الرابط.
+    # استيراد محلي لتفادي أي استيراد دائري عند تحميل الوحدة.
+    from engines.missing_products_engine import _structural_match as _struct_ok
+    _link_ok = _struct_ok(str(cheapest.get("name", "") or ""), product)
+
     # أعد حساب القرار بناءً على الأرخص
     if not override:
         # score < NO_MATCH_THRESHOLD مُعالَج ومُرجَع أعلاه (السطر ~2333) → لا يصل هنا
         if src in ("gemini", "auto") or score >= REVIEW_MAX:
             # أ3 — بوابة التحقق الشديد: لا بطاقة إلا بعد فحص هيكلي (حجم/ماركة).
-            # يعيد استخدام نفس منطق المفقودات المُختبَر (_structural_match): يرفض فقط
-            # عند اختلاف حجم/ماركة مؤكّد، وإلّا يقبل (لا عقاب عند الغموض → صفر فقدان).
-            # استيراد محلي لتفادي أي استيراد دائري عند تحميل الوحدة.
-            from engines.missing_products_engine import _structural_match as _struct_ok
-            if not _struct_ok(str(cheapest.get("name", "") or ""), product):
+            # يرفض فقط عند اختلاف حجم/ماركة مؤكّد، وإلّا يقبل (لا عقاب عند الغموض).
+            if not _link_ok:
                 dec = f"⚠️ تحت المراجعة — اختلاف هيكلي ({score_display:.0f}%)"
             elif our_price > 0 and cp_display > 0:
                 _pt2 = _smart_price_threshold(our_price, cp_display)
@@ -2469,7 +2471,8 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
                 جميع_المنافسين=ac_sorted, مصدر_المطابقة=src or "fuzzy",
                 تاريخ_المطابقة=datetime.now().strftime("%Y-%m-%d"),
                 صورة_منتجنا=our_img or "", رابط_منتجنا=our_url or "",
-                رابط_المنافس=str(cheapest.get("product_url") or cheapest.get("url") or "").strip())
+                رابط_المنافس=(str(cheapest.get("product_url") or cheapest.get("url") or "").strip()
+                               if _link_ok else ""))
 
 
 # ═══════════════════════════════════════════════════════
