@@ -2429,10 +2429,8 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
     else:
         risk = "🟢 منخفض"
 
-    # حارس الرابط (خطوة ج): الفحص الهيكلي يُحسب مرّة ويخدم القرار وكتابة الرابط.
-    # استيراد محلي لتفادي أي استيراد دائري عند تحميل الوحدة.
-    from engines.missing_products_engine import _structural_match as _struct_ok
-    _link_ok = _struct_ok(str(cheapest.get("name", "") or ""), product)
+    # حارس الرابط (خطوة ج): _link_ok=True افتراضياً — الحجب فقط حيث كان الفحص الهيكلي يعمل أصلاً.
+    _link_ok = True
 
     # أعد حساب القرار بناءً على الأرخص
     if not override:
@@ -2440,6 +2438,9 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
         if src in ("gemini", "auto") or score >= REVIEW_MAX:
             # أ3 — بوابة التحقق الشديد: لا بطاقة إلا بعد فحص هيكلي (حجم/ماركة).
             # يرفض فقط عند اختلاف حجم/ماركة مؤكّد، وإلّا يقبل (لا عقاب عند الغموض).
+            # استيراد محلي لتفادي أي استيراد دائري عند تحميل الوحدة.
+            from engines.missing_products_engine import _structural_match as _struct_ok
+            _link_ok = _struct_ok(str(cheapest.get("name", "") or ""), product)
             if not _link_ok:
                 dec = f"⚠️ تحت المراجعة — اختلاف هيكلي ({score_display:.0f}%)"
             elif our_price > 0 and cp_display > 0:
