@@ -31,3 +31,16 @@ def test_link_written_on_structural_match():
     """تطابق هيكلي (100مل=100مل، نفس الماركة) ⇒ الرابط يُكتب كالسلوك القديم."""
     row = _match_row("عطر ديور سوفاج او دو تواليت 100مل", "http://comp/ok100")
     assert row["رابط_المنافس"] == "http://comp/ok100"
+
+
+def test_link_written_when_check_not_applicable():
+    """مسار لا يعمل فيه الفحص الهيكلي (override=True) + تعارض 50/100 ⇒
+    الرابط يُكتب كما في master والقرار لا يحتوي «تحت المراجعة»."""
+    row = _row(
+        _OUR, 500.0, "OUR1", "ديور", 100, "او دو تواليت", "رجالي",
+        best={"name": "عطر ديور سوفاج او دو تواليت 50مل", "price": 400.0, "score": 92,
+              "product_url": "http://comp/ov50", "competitor": "متجرأ"},
+        override="🟢 سعر أقل", src="gemini",
+    )
+    assert row["رابط_المنافس"] == "http://comp/ov50"
+    assert "تحت المراجعة" not in row["القرار"]
