@@ -433,7 +433,7 @@ def _bulk_send_make(
     held = int(d.get("match", 0)) + int(d.get("likely", 0))
     if res.get("success") and sent > 0:
         note = f" · احتُجز {held} كمكرّر" if held else ""
-        st.success(f"✅ تم إرسال {sent} منتج إلى Make.com{note}")
+        st.success(f"✅ أُرسل {sent} منتج إلى Make — تحقّق من سلة للتأكيد (200 = استلام لا إنشاء){note}")
         # تعليم المُرسلة كمعالَجة (بمفتاح مستقر: الرابط أو «name::الاسم» عند غيابه)
         for idx in selected:
             row = view_df.loc[idx]
