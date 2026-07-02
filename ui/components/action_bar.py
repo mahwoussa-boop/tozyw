@@ -192,7 +192,7 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
     result = send_in_batches(
         service, url, products, progress_cb=_on_progress, envelope=envelope,
     )
-    bar.empty()
+    bar.progress(1.0, text="اكتمل ✓")
     if result["sent"]:
         note = f"✅ أُرسل {result['sent']} منتجاً"
         if result["failed"]:
