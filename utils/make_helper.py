@@ -651,6 +651,16 @@ def send_price_updates(products: List[Dict]) -> Dict:
                 len(valid_products), _no_count, len(valid_products))
     result = _post_to_webhook(WEBHOOK_UPDATE_PRICES, payload)
 
+    # ── تدوين الإرسال (سطر واحد للدفعة) — لا يمنع الإرسال إن فشل ──────────
+    try:
+        from utils.send_log import log_send
+        log_send("update", product_name=f"دفعة تحديث أسعار ({len(valid_products)} منتج)",
+                 http_status=result.get("status_code", 0),
+                 success=result.get("success", False),
+                 response_excerpt=result.get("message", ""))
+    except Exception as _e:
+        logger.warning("تعذّر تدوين إرسال الأسعار: %s", _e)
+
     if result["success"]:
         skip_msg = f" (تم تخطي {skipped})" if skipped else ""
         with_no = sum(1 for p in valid_products if p.get("NO"))
@@ -705,6 +715,18 @@ def send_new_products(products: List[Dict]) -> Dict:
             skipped += 1
             continue
 
+        # ── حارس التكرار: SKU مُرسَل بنجاح كجديد سابقاً أو موجود في our_catalog ──
+        _sku = str(p.get("sku", p.get("رمز المنتج sku", ""))).strip()
+        try:
+            from utils.send_log import is_duplicate_new_sku, log_send
+            if _sku and is_duplicate_new_sku(_sku):
+                log_send("new", sku=_sku, product_name=name,
+                         response_excerpt="skipped_duplicate")
+                skipped += 1
+                continue
+        except Exception as _e:
+            logger.warning("تعذّر فحص تكرار «%s»: %s", name[:40], _e)
+
         image_urls = _collect_image_urls(p)
         _brand = _brand_name(p)
         _seo = _seo_fields(p, name, _brand)
@@ -713,7 +735,7 @@ def send_new_products(products: List[Dict]) -> Dict:
             "product_id":      pid,
             "أسم المنتج":      name,
             "سعر المنتج":      float(price),
-            "رمز المنتج sku":  str(p.get("sku", p.get("رمز المنتج sku", ""))).strip(),
+            "رمز المنتج sku":  _sku,
             "الوزن":           int(_safe_float(p.get("weight", p.get("الوزن", 1))) or 1),
             "سعر التكلفة":     float(_safe_float(p.get("cost_price", p.get("سعر التكلفة", 0)))),
             "السعر المخفض":    float(_safe_float(p.get("sale_price",  p.get("السعر المخفض", 0)))),
@@ -740,6 +762,17 @@ def send_new_products(products: List[Dict]) -> Dict:
             sent += 1
         else:
             errors.append(name)
+
+        # ── تدوين الإرسال بعد ردّ الويبهوك — لا يمنع الإرسال إن فشل ──────────
+        try:
+            from utils.send_log import log_send
+            log_send("new", sku=_sku, product_name=name, brand=_brand,
+                     category=_category_name(p),
+                     http_status=result.get("status_code", 0),
+                     success=result.get("success", False),
+                     response_excerpt=result.get("message", ""))
+        except Exception as _e:
+            logger.warning("تعذّر تدوين إرسال «%s»: %s", name[:40], _e)
 
         if len(products) > 1:
             time.sleep(0.3)
