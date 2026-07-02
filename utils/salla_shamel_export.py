@@ -251,6 +251,7 @@ def generate_salla_html_description(
     steadiness: str = "9",
     description_text: str = "",
     fragrance_notes: str = "",
+    ingredients: str = "",
     product_type: str = "",
     category: str = "",
 ) -> str:
@@ -337,6 +338,15 @@ def generate_salla_html_description(
         description_safe = _html_lib.escape(
             _safe_str(description_text) or fallback_desc, quote=False,
         )
+        # المكونات الفعّالة تُطبَع فقط إذا حمل المنتج نص مكوّنات حقيقياً — وإلا تُسقَط
+        # كلياً (لا نلفّق أسماء مكوّنات لا نعرفها). العطور لها قسمها الخاص (فرع else).
+        _ing = _safe_str(ingredients)
+        ingredients_html = (
+            '<h3 style="margin: 12px 0 5px 0; color: #b8860b; font-size: 16px;">المكونات الفعّالة</h3>\n'
+            '        <ul style="margin: 0 0 12px 0; padding-right: 20px;">\n'
+            f'            <li style="margin-bottom: 4px;">{_html_lib.escape(_ing, quote=False)}</li>\n'
+            '        </ul>'
+        ) if _ing else ""
         raw_html = f"""
     <div dir="rtl" style="line-height: 1.5; font-family: Tahoma, Arial, sans-serif; color: #333;">
         <h2 style="margin: 0 0 8px 0; color: #2c3e50; font-size: 20px;">{pn}</h2>
@@ -350,13 +360,7 @@ def generate_salla_html_description(
             <li style="margin-bottom: 4px;"><strong>الجنس:</strong> {gn}</li>
         </ul>
 
-        <h3 style="margin: 12px 0 5px 0; color: #b8860b; font-size: 16px;">المكونات الفعّالة</h3>
-        <ul style="margin: 0 0 12px 0; padding-right: 20px;">
-            <li style="margin-bottom: 4px;"><strong>زيت الأرغان:</strong> يغذي ويمنح لمعاناً صحياً</li>
-            <li style="margin-bottom: 4px;"><strong>الكيراتين:</strong> يقوّي البنية ويحمي من التلف</li>
-            <li style="margin-bottom: 4px;"><strong>البيوتين:</strong> يعزز النمو ويقلل التساقط</li>
-            <li style="margin-bottom: 4px;"><strong>زبدة الشيا:</strong> يرطب ويمنع التقصف</li>
-        </ul>
+        {ingredients_html}
 
         <h3 style="margin: 12px 0 5px 0; color: #2c3e50; font-size: 16px;">همسة من خبير مهووس</h3>
         <p style="margin: 0 0 12px 0;">لأفضل نتيجة مع {pn}، استخدمه بانتظام واتبع تعليمات الاستخدام. المنتجات الأصلية من {br} تعطيك فرقاً واضحاً من أول أسبوع.</p>
@@ -762,6 +766,7 @@ def build_salla_shamel_dataframe(
                 base_notes=base_n,
                 description_text=_safe_str(r.get("description", "")),
                 fragrance_notes=_safe_str(r.get("fragrance_notes", "")),  # FIX: Zero-Gap HTML & AI Fragrance Notes
+                ingredients=_safe_str(r.get("المكونات", "") or r.get("ingredients", "")),
             )
 
         out: dict[str, Any] = {c: "" for c in SALLA_SHAMEL_COLUMNS}
