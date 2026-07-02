@@ -150,7 +150,7 @@ def _enrich_and_send_single(st: Any, state: AppState, rowd: dict, wkey: str,
     res = report.export_result
     sent = int(res.get("sent", res.get("count", 0)) or 0)
     if res.get("success") and sent > 0:
-        st.success(f"✅ تم تجهيز وإرسال «{name[:40]}» بسعر {price:,.0f} ر.س")
+        st.success(f"✅ أُرسل «{name[:40]}» إلى Make — تحقّق من سلة للتأكيد (200 = استلام لا إنشاء)")
         st.session_state.pop(f"_nac_held_{wkey}", None)
         from ui.pages.missing import missing_row_key
         key = missing_row_key(row)

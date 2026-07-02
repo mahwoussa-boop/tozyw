@@ -609,7 +609,7 @@ def _enrich_and_send_single(
     res = report.export_result
     sent = int(res.get("sent", res.get("count", 0)) or 0)
     if res.get("success") and sent > 0:
-        st.success(f"✅ تم تجهيز وإرسال «{pname[:40]}» بسعر {price:,.0f} ر.س")
+        st.success(f"✅ أُرسل «{pname[:40]}» إلى Make — تحقّق من سلة للتأكيد (200 = استلام لا إنشاء)")
         st.session_state.pop(f"_miss_held_{idx}", None)
         # تعليم كمعالَج (بمفتاح مستقر: الرابط أو «name::الاسم» عند غياب الرابط)
         key = missing_row_key(row)
