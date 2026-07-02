@@ -334,6 +334,24 @@ class ExportService:
         """
         if not url:
             raise ExportError("Webhook URL غير مهيّأ")
+        wtype = "new" if envelope == "data" else "update"
+        # حارس التكرار — للمنتجات الجديدة (data) فقط: يُسقط الـSKU المُرسَل/الموجود مسبقاً
+        if wtype == "new":
+            kept: list[dict[str, Any]] = []
+            for _it in products:
+                try:
+                    from utils.send_log import is_duplicate_new_sku, log_send
+                    _sk = str(_it.get("رمز المنتج sku", "") or "").strip()
+                    if _sk and is_duplicate_new_sku(_sk):
+                        log_send("new", sku=_sk, product_name=str(_it.get("أسم المنتج", "")),
+                                 response_excerpt="skipped_duplicate")
+                        continue
+                except Exception:
+                    pass
+                kept.append(_it)
+            products = kept
+            if not products:  # الكل مكرّر موجود مسبقاً — لا POST، والمنتج قائم فعلاً
+                return {"success": True, "status_code": 0, "body": "", "skipped_duplicate": True}
         poster = self._poster
         if poster is None:  # pragma: no cover - شبكة حقيقية
             import requests
@@ -345,6 +363,7 @@ class ExportService:
                 headers={"Content-Type": "application/json"}, timeout=30,
             )
         except Exception as exc:
+            self._log_send_batch(wtype, products, 0, False, str(exc))
             return {"success": False, "error": str(exc), "body": "", "status_code": 0}
         code = getattr(resp, "status_code", None)
         try:
@@ -358,7 +377,27 @@ class ExportService:
         if not success:
             # رسالة الخطأ الحقيقية من Make (سبب الرفض) لا رقم الحالة فقط.
             result["error"] = f"HTTP {code}: {body}" if body else f"HTTP {code}"
+        self._log_send_batch(wtype, products, code or 0, success, body or "")
         return result
+
+    @staticmethod
+    def _log_send_batch(wtype, products, http_status, success, excerpt):
+        """يدوّن دفعة إرسال في send_log (آمن: أي خطأ يُبتلع — لا يمنع الإرسال أبداً).
+        الجديد (data): صف لكل منتج بمفاتيح سلة العربية؛ التحديث: صف ملخّص واحد للدفعة."""
+        try:
+            from utils.send_log import log_send
+            if wtype == "new":
+                for _it in products:
+                    log_send("new", sku=str(_it.get("رمز المنتج sku", "")),
+                             product_name=str(_it.get("أسم المنتج", "")),
+                             category=str(_it.get("اسم التصنيف", "")),
+                             brand=str(_it.get("الماركة", "")),
+                             http_status=http_status, success=success, response_excerpt=excerpt)
+            else:
+                log_send("update", product_name=f"دفعة تحديث ({len(products)} منتج)",
+                         http_status=http_status, success=success, response_excerpt=excerpt)
+        except Exception:
+            pass
 
     def salla_dataframe(self, missing_df: pd.DataFrame, *args: Any, **kwargs: Any):
         """يلتفّ على مُولّد سلة القانوني (استيراد كسول — يستورد Streamlit)."""
