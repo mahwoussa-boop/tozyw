@@ -551,6 +551,15 @@ class MahallyScraper:
                             p.get("sku", ""), avail,
                         ),
                     )
+                    # حدث «وُلد نافداً»: منتج جديد يُرصد أول مرّة وهو نافد لا يمرّ
+                    # بتحوّل 1→0 فلا يلتقطه stock_out — نسجّله صراحةً (صيغة _log_signal_events).
+                    if avail == 0:
+                        cur.execute(
+                            "INSERT INTO product_signal_events "
+                            "(competitor, norm_name, run_at, event, old_val, new_val) "
+                            "VALUES (?,?,?,?,?,?)",
+                            (competitor_name, norm, run_start, "first_seen_out", None, 0.0),
+                        )
                     new_count += 1
                 saved += 1
             except sqlite3.Error as e:
