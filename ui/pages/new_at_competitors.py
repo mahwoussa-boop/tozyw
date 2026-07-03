@@ -255,7 +255,7 @@ def _feed(st: Any, mode: str, sig: str, rows: list, matcher) -> list:
 # ── فلتر الملكية (طبقة عرض/تصفية فقط على feed المحسوب أصلاً) ──────────────────
 _OWNERSHIP_FILTER_OPTIONS = ["missing", "review", "owned", ""]  # "" = الكل
 _OWNERSHIP_FILTER_LABELS = {
-    "missing": "غير متوفّرة", "review": "محتمل", "owned": "لديك", "": "الكل",
+    "missing": "ليست في متجرك", "review": "محتمل", "owned": "لديك", "": "الكل",
 }
 
 
