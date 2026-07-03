@@ -39,10 +39,14 @@ def test_parse_hit_reads_rating_from_all_rating():
 
 
 def test_parse_hit_missing_all_rating_is_zero_no_error():
-    """hit بلا all_rating ⇒ rating_count==0 بلا استثناء."""
+    """hit بلا all_rating ⇒ rating_count==0 بلا استثناء، و rating_avg=None.
+
+    (حُدِّث في خطوة multi-images: rating_avg صار None عند غياب التقييم
+    لتمييز «بلا تقييم» عن «تقييمه صفر» — كان يؤكّد 0.0 قبلها.)
+    """
     row = _S._parse_hit({"name": "عطر اختبار", "price": 100}, "متجر اختبار")
     assert row["rating_count"] == 0
-    assert row["rating_avg"] == 0.0
+    assert row["rating_avg"] is None
 
 
 def test_new_out_of_stock_logs_first_seen_out(tmp_path):
