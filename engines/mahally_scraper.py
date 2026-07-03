@@ -581,12 +581,24 @@ class MahallyScraper:
         # تتسبّب كشطة ناقصة/فاشلة في تعليم منتجات سليمة بأنها نفذت خطأً.
         oos_count = 0
         if prior_count > 0 and saved >= prior_count * 0.5:
+            _gone = cur.execute(
+                "SELECT norm_name FROM competitor_products_store "
+                "WHERE competitor=? AND updated_at < ? AND availability!=0",
+                (competitor_name, run_start),
+            ).fetchall()
             cur.execute(
                 "UPDATE competitor_products_store SET availability=0 "
                 "WHERE competitor=? AND updated_at < ? AND availability!=0",
                 (competitor_name, run_start),
             )
             oos_count = cur.rowcount or 0
+            # فجوة مغلقة: التعليم-بالغياب يسجّل stock_out فردياً (كان تحديثاً صامتاً).
+            cur.executemany(
+                "INSERT INTO product_signal_events "
+                "(competitor, norm_name, run_at, event, old_val, new_val) "
+                "VALUES (?,?,?,?,?,?)",
+                [(competitor_name, r[0], run_start, "stock_out", 1.0, 0.0) for r in _gone],
+            )
 
         # تسجيل دفعة الكشط (لتمييز الجديد لاحقاً في صفحة «جديد عند المنافسين»).
         try:
