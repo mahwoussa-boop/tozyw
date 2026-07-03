@@ -6,7 +6,7 @@ commit 2: منتج جديد يُرصد نافداً يسجّل حدث first_seen
 """
 import sqlite3
 
-from engines.mahally_scraper import MahallyScraper
+from engines.mahally_scraper import MahallyScraper, _log_signal_events
 
 _S = MahallyScraper(db_path=None)
 
@@ -53,3 +53,29 @@ def test_new_out_of_stock_logs_first_seen_out(tmp_path):
 def test_new_in_stock_logs_no_event(tmp_path):
     """منتج جديد متوفر (avail=1) ⇒ لا حدث first_seen_out."""
     assert _save_one_new(tmp_path, True) == 0
+
+
+def _rating_events(old_r, new_r):
+    """يشغّل _log_signal_events بلا تغيّر توفّر/سعر ويعيد كل الأحداث المُدرَجة."""
+    con = sqlite3.connect(":memory:")
+    con.execute(
+        "CREATE TABLE product_signal_events (id INTEGER PRIMARY KEY, competitor TEXT, "
+        "norm_name TEXT, run_at TEXT, event TEXT, old_val REAL, new_val REAL)"
+    )
+    cur = con.cursor()
+    _log_signal_events(cur, "c", "n", "t", old_avail=1, new_avail=1,
+                       old_price=100, new_price=100, old_rating=old_r, new_rating=new_r)
+    rows = cur.execute("SELECT event, old_val, new_val FROM product_signal_events").fetchall()
+    con.close()
+    return rows
+
+
+def test_rating_up_on_increase():
+    """زيادة التقييم 1→3 ⇒ حدث rating_up واحد بقيمتيه old=1, new=3."""
+    assert _rating_events(1, 3) == [("rating_up", 1.0, 3.0)]
+
+
+def test_no_rating_event_on_stable_or_decrease():
+    """ثبات 2→2 ونقصان 3→1 ⇒ صفر أحداث."""
+    assert _rating_events(2, 2) == []
+    assert _rating_events(3, 1) == []
