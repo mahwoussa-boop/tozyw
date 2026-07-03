@@ -251,7 +251,7 @@ class MahallyScraper:
                             "name", "price", "regular_price", "sale_price",
                             "brand_name", "image", "categories", "discount_percentage",
                             "public_product_id", "store_id", "purchasable",
-                            "all_rating", "all_images",
+                            "all_rating", "all_images", "status",
                         ],
                     },
                     timeout=20,
@@ -1019,8 +1019,9 @@ class MahallyScraper:
             # ── الخصم ──
             discount = hit.get("discount_percentage", 0) or 0
 
-            # ── التوفر ──
-            availability = hit.get("purchasable", True)
+            # ── التوفر: status="out" ⇒ نافد؛ غيابه ⇒ السلوك القديم (purchasable) ──
+            _status = str(hit.get("status") or "").strip().lower()
+            availability = False if _status == "out" else bool(hit.get("purchasable", True))
 
             # ── الوصف ──
             description = ""
