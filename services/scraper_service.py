@@ -10,16 +10,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
 from conf.constants import COMPETITORS_FILE, COMPETITOR_DB_PATH, PROJECT_ROOT
 from core.exceptions import PricingError, RepositoryError
+from utils.data_paths import get_data_dir
 
 _STORE_ID_RE = re.compile(r"/stores/(\d+)")
+_SCRAPE_LOCK_TTL = 3 * 3600  # ثوانٍ — قفل أقدم من ذلك يُعدّ يتيماً فيُكسَر
 
 
 @dataclass(frozen=True)
@@ -312,15 +316,33 @@ class ScraperService:
         يعيد ``{اسم المتجر: عدد المنتجات}`` (``-1`` عند فشل متجر — لا يوقف البقية).
         ``progress_cb(index, total, name)`` اختياري للتقدّم الحيّ.
         """
-        comps = [c for c in self.list_competitors() if c.mahally_store_id]
-        results: dict[str, int] = {}
-        for i, comp in enumerate(comps):
-            if progress_cb is not None:
-                progress_cb(i, len(comps), comp.name)
+        lock = os.path.join(get_data_dir(), ".scrape.lock")
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            age = time.time() - os.path.getmtime(lock)
+            if age <= _SCRAPE_LOCK_TTL:
+                raise PricingError(f"⏳ كشط آخر قيد التشغيل منذ {int(age // 60)} دقيقة — انتظر انتهاءه.")
+            logging.getLogger("scraper_service").warning("كسر قفل كشط يتيم (عمر %.0f دقيقة): %s", age / 60, lock)
+            os.remove(lock)
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, f"{os.getpid()},{time.time():.0f}".encode())
+        os.close(fd)
+        try:
+            comps = [c for c in self.list_competitors() if c.mahally_store_id]
+            results: dict[str, int] = {}
+            for i, comp in enumerate(comps):
+                if progress_cb is not None:
+                    progress_cb(i, len(comps), comp.name)
+                try:
+                    results[comp.name] = self.scrape_and_save(
+                        comp.mahally_store_id, comp.name,
+                    )
+                except Exception:
+                    results[comp.name] = -1
+            return results
+        finally:
             try:
-                results[comp.name] = self.scrape_and_save(
-                    comp.mahally_store_id, comp.name,
-                )
-            except Exception:
-                results[comp.name] = -1
-        return results
+                os.remove(lock)
+            except OSError:
+                pass
