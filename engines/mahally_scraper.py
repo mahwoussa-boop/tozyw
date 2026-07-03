@@ -75,7 +75,8 @@ _PRICE_EVENT_MIN_PCT = 2.0  # عتبة تغيّر السعر لتسجيل حدث
 
 
 def _log_signal_events(cur, competitor, norm_name, run_at,
-                       old_avail, new_avail, old_price, new_price):
+                       old_avail, new_avail, old_price, new_price,
+                       old_rating=None, new_rating=None):
     """طبقة تسجيل بحتة: تُدرِج أحداث تحوّل التوفّر/السعر في ``product_signal_events``.
 
     لا تمسّ منطق الكشط/الحفظ/OOS ولا أعمدة competitor_products_store — تقارن
@@ -101,6 +102,10 @@ def _log_signal_events(cur, competitor, norm_name, run_at,
             pct = abs(npr - op) / op * 100.0
             if pct >= _PRICE_EVENT_MIN_PCT:
                 events.append(("price_up" if npr > op else "price_down", op, npr))
+
+        # حدث الرواج: ارتفاع عدد التقييمات (مبيعات فعلية مثبتة) — تصاعدي فقط.
+        if isinstance(old_rating, (int, float)) and isinstance(new_rating, (int, float)) and new_rating > old_rating:
+            events.append(("rating_up", float(old_rating), float(new_rating)))
 
         for event, ov, nv in events:
             cur.execute(
@@ -490,7 +495,7 @@ class MahallyScraper:
             avail = 1 if p.get("availability", True) else 0
             try:
                 existing = cur.execute(
-                    "SELECT id, price, availability FROM competitor_products_store "
+                    "SELECT id, price, availability, rating_count FROM competitor_products_store "
                     "WHERE competitor=? AND norm_name=?",
                     (competitor_name, norm),
                 ).fetchone()
@@ -530,6 +535,7 @@ class MahallyScraper:
                         cur, competitor_name, norm, run_start,
                         old_avail=existing[2], new_avail=avail,
                         old_price=existing[1], new_price=p["price"],
+                        old_rating=existing[3], new_rating=p.get("rating_count", 0),
                     )
                 else:
                     cur.execute(
