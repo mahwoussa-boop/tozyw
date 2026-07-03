@@ -246,6 +246,7 @@ class MahallyScraper:
                             "name", "price", "regular_price", "sale_price",
                             "brand_name", "image", "categories", "discount_percentage",
                             "public_product_id", "store_id", "purchasable",
+                            "all_rating",
                         ],
                     },
                     timeout=20,
@@ -550,6 +551,15 @@ class MahallyScraper:
                             p.get("sku", ""), avail,
                         ),
                     )
+                    # حدث «وُلد نافداً»: منتج جديد يُرصد أول مرّة وهو نافد لا يمرّ
+                    # بتحوّل 1→0 فلا يلتقطه stock_out — نسجّله صراحةً (صيغة _log_signal_events).
+                    if avail == 0:
+                        cur.execute(
+                            "INSERT INTO product_signal_events "
+                            "(competitor, norm_name, run_at, event, old_val, new_val) "
+                            "VALUES (?,?,?,?,?,?)",
+                            (competitor_name, norm, run_start, "first_seen_out", None, 0.0),
+                        )
                     new_count += 1
                 saved += 1
             except sqlite3.Error as e:
@@ -1009,6 +1019,8 @@ class MahallyScraper:
             elif isinstance(desc_obj, str):
                 description = desc_obj
 
+            # ── التقييم: من all_rating (Algolia)، لا rating_count المفقود ──
+            _ar = hit.get("all_rating") or {}
             return {
                 "store": store_name,
                 "name": name.strip()[:300],
@@ -1022,7 +1034,8 @@ class MahallyScraper:
                 "availability": availability,
                 "sku": sku,
                 "description": description[:500] if description else "",
-                "rating_count": int(hit.get("rating_count", 0) or 0),
+                "rating_count": int((_ar.get("count") if isinstance(_ar, dict) else 0) or 0),
+                "rating_avg": float((_ar.get("average") if isinstance(_ar, dict) else 0) or 0),
                 "discount_pct": round(float(discount), 2),
             }
         except Exception as e:
