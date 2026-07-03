@@ -251,7 +251,7 @@ class MahallyScraper:
                             "name", "price", "regular_price", "sale_price",
                             "brand_name", "image", "categories", "discount_percentage",
                             "public_product_id", "store_id", "purchasable",
-                            "all_rating",
+                            "all_rating", "all_images",
                         ],
                     },
                     timeout=20,
@@ -450,6 +450,8 @@ class MahallyScraper:
             ("category", "TEXT DEFAULT ''"),
             ("sku", "TEXT DEFAULT ''"),
             ("availability", "INTEGER DEFAULT 1"),
+            ("image_urls", "TEXT DEFAULT ''"),
+            ("rating_avg", "REAL"),
         ]:
             # whitelist: اسم العمود معرّف صالح + النوع الأساسي ضمن المسموح
             import re as _re
@@ -512,6 +514,7 @@ class MahallyScraper:
                                brand=COALESCE(NULLIF(?,''),
                                    (SELECT brand FROM competitor_products_store WHERE id=?)),
                                rating_count=?, discount_pct=?, original_price=?,
+                               image_urls=?, rating_avg=?,
                                category=COALESCE(NULLIF(?,''),
                                    (SELECT category FROM competitor_products_store WHERE id=?)),
                                sku=COALESCE(NULLIF(?,''),
@@ -525,6 +528,7 @@ class MahallyScraper:
                             p.get("rating_count", 0),
                             p.get("discount_pct", 0),
                             p.get("original_price", 0),
+                            p.get("image_urls", ""), p.get("rating_avg"),
                             p.get("category", ""), row_id,
                             p.get("sku", ""), row_id,
                             row_id,
@@ -544,8 +548,8 @@ class MahallyScraper:
                             image_url, product_url, brand, size, gender,
                             added_at, updated_at, first_seen_at,
                             rating_count, discount_pct, original_price,
-                            category, sku, availability)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            category, sku, availability, image_urls, rating_avg)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (
                             competitor_name, name, norm, p["price"],
                             p.get("image", ""), p.get("url", ""),
@@ -555,6 +559,7 @@ class MahallyScraper:
                             p.get("original_price", 0),
                             p.get("category", ""),
                             p.get("sku", ""), avail,
+                            p.get("image_urls", ""), p.get("rating_avg"),
                         ),
                     )
                     # حدث «وُلد نافداً»: منتج جديد يُرصد أول مرّة وهو نافد لا يمرّ
@@ -1027,6 +1032,16 @@ class MahallyScraper:
 
             # ── التقييم: من all_rating (Algolia)، لا rating_count المفقود ──
             _ar = hit.get("all_rating") or {}
+            _rc = int((_ar.get("count") if isinstance(_ar, dict) else 0) or 0)
+            # ── الصور: الرئيسية أولاً ثم all_images، بلا تكرار، سقف 10 ──
+            _imgs, _seen = [], set()
+            for _u in [image, *(hit.get("all_images") or [])]:
+                _u = _u.strip() if isinstance(_u, str) else ""
+                if _u and _u not in _seen:
+                    _seen.add(_u)
+                    _imgs.append(_u)
+                    if len(_imgs) >= 10:
+                        break
             return {
                 "store": store_name,
                 "name": name.strip()[:300],
@@ -1040,8 +1055,9 @@ class MahallyScraper:
                 "availability": availability,
                 "sku": sku,
                 "description": description[:500] if description else "",
-                "rating_count": int((_ar.get("count") if isinstance(_ar, dict) else 0) or 0),
-                "rating_avg": float((_ar.get("average") if isinstance(_ar, dict) else 0) or 0),
+                "rating_count": _rc,
+                "rating_avg": (float(_ar.get("average") or 0) if _rc > 0 else None),
+                "image_urls": json.dumps(_imgs) if _imgs else "",
                 "discount_pct": round(float(discount), 2),
             }
         except Exception as e:
