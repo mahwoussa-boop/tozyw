@@ -1928,6 +1928,7 @@ def init_competitor_store() -> None:
         ("agg_name",        "TEXT DEFAULT ''"),
         ("product_line",    "TEXT DEFAULT ''"),
         ("image_urls",      "TEXT DEFAULT ''"),   # JSON: كل روابط صور المنتج (الرئيسية أولاً)
+        ("rating_avg",      "REAL"),              # متوسط تقييم المنتج (all_rating.average)
     ]
     existing = {r[1] for r in conn.execute("PRAGMA table_info(competitor_products_store)").fetchall()}
     import re as _re
