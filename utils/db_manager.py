@@ -288,6 +288,10 @@ def ensure_indexes() -> None:
     # ينشئ أصلاً sqlite_autoindex يغطّيه تماماً — أي فهرس إضافي عليه مكرّر بلا فائدة.
     _composite_index_specs = [
         ("competitor_products_store", "idx_cps_comp_price", "competitor, price"),
+        # عدّاد/عرض «نفذت»: WHERE availability=0 ORDER BY updated_at DESC — الفهرس
+        # المركّب يفلتر ويُرتّب من نفس الفهرس (لا مسح كامل 175k ولا فرز مؤقت).
+        # idx_cps_avail الحالي (competitor, availability) لا يخدم «كل المنافسين».
+        ("competitor_products_store", "idx_cps_avail_updated", "availability, updated_at DESC"),
     ]
     # فهارس مكرّرة أُنشئت في نسخ سابقة — تُسقَط للتنظيف (آمن وidempotent).
     # L2: 8 فهارس أحادية مكرّرة على competitor_products_store تُسقَط (نفس أعمدة
@@ -314,6 +318,15 @@ def ensure_indexes() -> None:
                 c.execute(f'DROP INDEX IF EXISTS {idx}')
             except Exception:
                 pass
+        # تسجيل هجرة فهرس عدّاد «نفذت» (idempotent — لا يفشل إن غاب db_version).
+        try:
+            c.execute(
+                "INSERT OR IGNORE INTO db_version (version, description) VALUES "
+                "('v31.9', 'idx_cps_avail_updated: فهرس عدّاد/عرض نفذت "
+                "(availability, updated_at DESC)')"
+            )
+        except Exception:
+            pass
         conn.commit()
         conn.close()
     except Exception:

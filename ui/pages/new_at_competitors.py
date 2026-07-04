@@ -342,11 +342,13 @@ def render(state: AppState, scraper: ScraperService) -> None:
         rows = scraper.out_of_stock(competitor=competitor, limit=10000)
 
     # ── عدّادات الشريط (تعكس فلتر المنافس) ──
+    # OOS: عدّاد صادق بـ COUNT مباشر — العدد الحقيقي (لا يُقتطع عند 10000) وبلا
+    # materialize ثقيل. (عدّاد «الجديد» يبقى len لأن كلفته الاستعلامُ الفرعي المرتبط
+    # الذي يُعالَج في كتلة لاحقة — تحويله لـ COUNT لا يسرّعه.)
+    n_oos = scraper.out_of_stock_count(competitor=competitor)
     if mode == "new":
         n_new = len(rows)
-        n_oos = len(scraper.out_of_stock(competitor=competitor, limit=10000))
     else:
-        n_oos = len(rows)
         n_new = len(scraper.new_products(competitor=competitor, limit=10000))
     st.markdown(_ctrl_bar(n_new, n_oos), unsafe_allow_html=True)
 

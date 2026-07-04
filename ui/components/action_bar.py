@@ -295,6 +295,32 @@ def render_action_bar(
     return _read_result(key)
 
 
+_brand_check_cache: Any = None  # كاش كسول (هويّة ثابتة عبر التشغيلات)
+
+
+def _section_fingerprint(df: Optional[pd.DataFrame]) -> tuple:
+    """بصمة رخيصة للقسم: (عدد الصفوف، أسماء الأعمدة). ثابتة عبر إعادات التشغيل."""
+    if df is None:
+        return (0, ())
+    return (int(len(df)), tuple(str(c) for c in df.columns))
+
+
+def _get_brand_check_cache(st: Any) -> Any:
+    """نسخة ``check_and_prepare_brands`` مُخزَّنة بمفتاح بصمة القسم — لا تُعاد حلقة O(n)
+    كل تفاعل. الـ``_df`` (بسابقة ``_``) لا يُهاش؛ الحساب مرّة واحدة لكل بصمة قسم.
+    """
+    global _brand_check_cache
+    if _brand_check_cache is None:
+
+        @st.cache_data(show_spinner=False)
+        def _compute(fingerprint: tuple, _df: pd.DataFrame) -> tuple:
+            from services.brand_manager import check_and_prepare_brands
+            return check_and_prepare_brands(_df.to_dict("records"))
+
+        _brand_check_cache = _compute
+    return _brand_check_cache
+
+
 def _render_brand_check(st: Any, df: pd.DataFrame, key: str) -> bool:
     """يفحص الماركات المفقودة ويعرض واجهة تنزيل ملف + تأكيد تحميل.
 
@@ -306,21 +332,28 @@ def _render_brand_check(st: Any, df: pd.DataFrame, key: str) -> bool:
         return True
 
     try:
-        from services.brand_manager import check_and_prepare_brands, generate_brands_excel, add_to_known_brands
+        from services.brand_manager import generate_brands_excel, add_to_known_brands
 
-        products = df.to_dict("records")
-        brand_rows, missing_names = check_and_prepare_brands(products)
+        # كاش بمفتاح بصمة القسم — لا تُعاد حلقة الفحص O(n) كل تفاعل.
+        brand_rows, missing_names = _get_brand_check_cache(st)(
+            _section_fingerprint(df), df
+        )
 
         if not missing_names:
             return True  # كل الماركات موجودة
 
-        # ── ماركات مفقودة! ──
-        st.warning(
-            f"⚠️ **{len(missing_names)} ماركة** غير موجودة في متجرك — "
-            f"يجب إضافتها قبل إرسال المنتجات:\n\n"
-            + "، ".join(f"**{n}**" for n in missing_names[:15])
-            + ("..." if len(missing_names) > 15 else "")
-        )
+        # ── ماركات مفقودة! (مطويّ افتراضياً + تصدير CSV — طيّ لا حذف) ──
+        with st.expander(f"⚠️ {len(missing_names)} ماركة غير موجودة", expanded=False):
+            st.caption("يجب إضافتها في سلة قبل إرسال المنتجات:")
+            st.write("، ".join(missing_names))
+            st.download_button(
+                "📥 تحميل CSV",
+                data=to_csv(pd.DataFrame({"الماركة": missing_names})).encode("utf-8-sig"),
+                file_name=f"ماركات_ناقصة_{len(missing_names)}.csv",
+                mime="text/csv",
+                key=f"{key}_brands_csv",
+                use_container_width=True,
+            )
 
         c1, c2 = st.columns(2)
         with c1:
