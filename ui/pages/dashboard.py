@@ -147,6 +147,38 @@ def quality_report_data(df: Optional[pd.DataFrame]) -> Optional[dict]:
     }
 
 
+def _catalog_fingerprint(df: Optional[pd.DataFrame]) -> tuple:
+    """بصمة رخيصة للكاش: (عدد الصفوف، أسماء الأعمدة). لا تهزّ الـDataFrame كله.
+
+    كافية لتمييز أي كتالوج مختلف عملياً (تحليل جديد ⇒ صفوف/أعمدة مختلفة)،
+    وتتجنّب كلفة هاش ملايين الخلايا في ``st.cache_data``.
+    """
+    if df is None:
+        return (0, ())
+    return (int(len(df)), tuple(str(c) for c in df.columns))
+
+
+_quality_cache: Any = None  # يُهيّأ كسولاً — يُبقي streamlit خارج استيراد الوحدة
+
+
+def _get_quality_cache() -> Any:
+    """نسخة ``quality_report_data`` المُخزَّنة مؤقتاً (تُبنى مرّة، هويّة ثابتة عبر التشغيلات).
+
+    المفتاح = البصمة الرخيصة فقط؛ الـ``_df`` (بسابقة ``_``) لا يُهاش — يُمرَّر للحساب
+    عند الحاجة. التخزين لا يغيّر الناتج — يعيد استخدام حساب نفس البصمة فقط.
+    """
+    global _quality_cache
+    if _quality_cache is None:
+        import streamlit as st
+
+        @st.cache_data(show_spinner=False)
+        def _compute(fingerprint: tuple, _df: Optional[pd.DataFrame]) -> Optional[dict]:
+            return quality_report_data(_df)
+
+        _quality_cache = _compute
+    return _quality_cache
+
+
 # ── ألوان التصنيفات ──────────────────────────────────────────────
 _GRADE_COLORS: dict[str, str] = {
     "A": "#10B981",
@@ -178,7 +210,8 @@ def _render_quality_report(state: AppState) -> None:
     """
     import streamlit as st
 
-    report = quality_report_data(state.our_catalog)
+    catalog = state.our_catalog
+    report = _get_quality_cache()(_catalog_fingerprint(catalog), catalog)
     if report is None:
         return
 
