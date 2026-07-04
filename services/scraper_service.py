@@ -298,6 +298,24 @@ class ScraperService:
         params.append(int(limit))
         return self._query(sql, tuple(params))
 
+    def out_of_stock_count(self, competitor: Optional[str] = None) -> int:
+        """عدد منتجات المنافسين النافذة (COUNT مباشر — بلا سقف ولا materialize).
+
+        نفس شرط WHERE في ``out_of_stock`` بالضبط، لكن يُرجع العدد الحقيقي (لا يُقتطع
+        عند 10000) ويُسقط جلب/بناء آلاف القواميس لمجرّد العدّ في شريط العدّادات.
+        """
+        where = ["availability = 0"]
+        params: list[Any] = []
+        if competitor:
+            where.append("competitor = ?")
+            params.append(competitor)
+        rows = self._query(
+            "SELECT COUNT(*) AS n FROM competitor_products_store "
+            f"WHERE {' AND '.join(where)}",
+            tuple(params),
+        )
+        return int(rows[0]["n"]) if rows else 0
+
     def last_scrape_run(self, competitor: str) -> dict[str, Any]:
         """آخر كشطة لمتجر من ``scrape_runs`` (جديد/نفذ/إجمالي). ``{}`` إن لا سجلّ.
 
