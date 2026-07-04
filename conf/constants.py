@@ -8,11 +8,11 @@
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Final
 
 from core.enums import SectionType
+from utils.data_paths import get_data_dir
 
 # ════════════════════════════════════════════════════════════════════
 #  المسارات — مستودع مكتفٍ ذاتياً + بيانات قابلة للضبط ببيئة (Railway Volume)
@@ -23,12 +23,10 @@ from core.enums import SectionType
 # (#PRESERVED_LOGIC: الاسم PROJECT_ROOT محفوظ — لا تغيير في الملفات السبعة التي تستعمله.)
 PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 
-# مجلد البيانات (القاعدة + الكاشات): متغيّر البيئة ``DATA_DIR`` أولاً
-# (على Railway = /data للـVolume)، وإلا الافتراضي المحلي التاريخي = <الأب>/data
-# (نفس السلوك الحالي تماماً، حيث تقيم قاعدة 129K والكاشات الدافئة محلياً).
-_ENV_DATA_DIR: Final[str] = os.environ.get("DATA_DIR", "").strip()
-_LEGACY_LOCAL_DATA: Final[Path] = Path(__file__).resolve().parents[2] / "data"
-DATA_DIR: Final[Path] = Path(_ENV_DATA_DIR) if _ENV_DATA_DIR else _LEGACY_LOCAL_DATA
+# مجلد البيانات (القاعدة + الكاشات): مصدر واحد للحقيقة = utils.data_paths
+# (متغيّر البيئة ``DATA_DIR`` أولاً — على Railway = /data للـVolume — وإلا
+#  <جذر المستودع>/data. بيت Desktop\data القديم تقاعد بتاريخ 2026-07-04.)
+DATA_DIR: Final[Path] = Path(get_data_dir())
 DEFAULT_DB_PATH: Final[Path] = DATA_DIR / "perfume_pricing.db"
 # قاعدة بيانات المنافسين الحيّة (مخزن الكشط، ~129K منتج) — مصدر كشف المفقودات.
 COMPETITOR_DB_PATH: Final[Path] = DATA_DIR / "pricing_v18.db"

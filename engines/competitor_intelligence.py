@@ -29,7 +29,9 @@ except ImportError:
 
 log = logging.getLogger(__name__)
 
-DB_PATH = os.path.join(os.environ.get("DATA_DIR", "data"), "pricing_v18.db")
+from utils.data_paths import get_data_db_path  # noqa: E402 — بعد تهيئة اللوغر
+
+DB_PATH = get_data_db_path("pricing_v18.db")
 
 # ── تطبيع عربي ──────────────────────────────────────────────────────────
 _AR_DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
