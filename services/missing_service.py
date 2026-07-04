@@ -189,6 +189,11 @@ class MissingService:
     ) -> dict[str, Any]:
         """يبني صف مفقود واحد بمخطّط app.py الحرفي. #PRESERVED_LOGIC app.py:992-1016."""
         comp_list = cand.get("competitors_list") or []
+        # إصلاح عند المنبع: CompetitorIntelligence يسلّم القائمة نصاً مفصولاً
+        # بفواصل ASCII — التكرار على النص كان يفتّت الأسماء حرفاً-حرفاً
+        # («حنان» → «ح، ن، ا، ن»). القوائم الحقيقية تمرّ كما هي.
+        if isinstance(comp_list, str):
+            comp_list = [p.strip() for p in comp_list.split(",") if p.strip()]
         brand = str(cand.get("brand", "") or "").strip()
         if not brand or brand.lower() in ("nan", "none", "غير محدد"):
             brand = self._ck.extract_brand(name) or ""
