@@ -16,7 +16,8 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT.parent / f"مهووس-محمول-{date.today().isoformat()}.zip"
+# اسم لاتيني: أأمن للنقل (بريد/USB) من الاسم العربي الذي قد يتشوّه.
+OUT = ROOT.parent / f"mahwous-portable-{date.today().isoformat()}.zip"
 
 # مجلدات تُستثنى كلياً (نسبةً لجذر المشروع).
 SKIP_DIRS = {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache",
