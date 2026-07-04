@@ -97,9 +97,14 @@ class Container:
         """يبني خدمة مطابقة لكتالوجنا الحالي."""
         return MatchingService(list(our_names))
 
-    def missing_for(self, matching: MatchingService) -> MissingService:
-        """يبني خدمة مفقودات تعتمد على خدمة مطابقة جاهزة."""
-        return MissingService(matching)
+    def missing_for(
+        self, matching: MatchingService, our_brands: Optional[dict] = None,
+    ) -> MissingService:
+        """يبني خدمة مفقودات تعتمد على خدمة مطابقة جاهزة.
+
+        ``our_brands`` (اسم منتجنا ← ماركته) اختياري: يفعّل قاعدة R3؛ غيابه آمن.
+        """
+        return MissingService(matching, our_brands=our_brands)
 
 
 def build_container(settings: Optional[Settings] = None) -> Container:
@@ -231,7 +236,11 @@ def run_missing_analysis(
     candidates, _total = CompetitorIntelligence(db_path=db_path).find_missing_products(
         our_df, page=0, per_page=1_000_000,
     )
-    rows = container.missing_for(matching).compute(candidates)
+    # فهرس اسم←ماركة يُبنى مرة واحدة لكل تشغيل — يفعّل قاعدة R3 في المصنع.
+    from services.reclassify_missing import build_our_brand_index
+    rows = container.missing_for(
+        matching, our_brands=build_our_brand_index(our_df),
+    ).compute(candidates)
     missing_df = MissingService.to_dataframe(rows)
     if use_cache and signature:
         save_cache(cache_path, signature, missing_df)
