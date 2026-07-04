@@ -153,9 +153,12 @@ class MissingService:
         self,
         matching: MatchingService,
         classify_kernel: Optional[ClassifyKernel] = None,
+        our_brands: Optional[dict] = None,
     ) -> None:
         self._match = matching
         self._ck = classify_kernel or load_classify_kernel()
+        # فهرس اسم منتجنا ← ماركته (اختياري): غيابه يعطّل R3 بأمان (R1/R2 فقط).
+        self._our_brands = our_brands
 
     def _dedup(self, candidates: list[dict[str, Any]]) -> dict[str, tuple[dict, float]]:
         """دمج المرشّحين بالاسم المجرّد مع أرخص سعر. #PRESERVED_LOGIC app.py:833-842."""
@@ -189,11 +192,16 @@ class MissingService:
     ) -> dict[str, Any]:
         """يبني صف مفقود واحد بمخطّط app.py الحرفي. #PRESERVED_LOGIC app.py:992-1016."""
         comp_list = cand.get("competitors_list") or []
+        # إصلاح عند المنبع: CompetitorIntelligence يسلّم القائمة نصاً مفصولاً
+        # بفواصل ASCII — التكرار على النص كان يفتّت الأسماء حرفاً-حرفاً
+        # («حنان» → «ح، ن، ا، ن»). القوائم الحقيقية تمرّ كما هي.
+        if isinstance(comp_list, str):
+            comp_list = [p.strip() for p in comp_list.split(",") if p.strip()]
         brand = str(cand.get("brand", "") or "").strip()
         if not brand or brand.lower() in ("nan", "none", "غير محدد"):
             brand = self._ck.extract_brand(name) or ""
         is_review = outcome.ownership is Ownership.REVIEW
-        return {
+        row = {
             "منتج_المنافس": name,
             "سعر_المنافس": price,
             "الماركة": brand,
@@ -213,6 +221,14 @@ class MissingService:
             "نوع_السلعة": item_type(name, self._ck),
             "عدد_المنافسين": int(cand.get("competitor_count", 1) or 1),
         }
+        # قواعد إعادة التصنيف (R1/R2/R3) — ترقية مقترحة فقط، لا حذف ولا مساس بـgreen.
+        from services.reclassify_missing import propose
+        level, reason, _prio = propose(row, self._our_brands)
+        if level == "green" and row["مستوى_الثقة"] != "green":
+            row["مستوى_الثقة"] = "green"
+            row["حالة_المراجعة"] = ""
+            row["سبب_النقل"] = reason
+        return row
 
     @staticmethod
     def to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:

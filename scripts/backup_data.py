@@ -35,7 +35,7 @@ def _targets() -> list[Path]:
     return [p for p in fixed + small if p.exists()]
 
 
-def run(dest_root: Path | None = None) -> int:
+def run(dest_root: Path | None = None, label: str = "") -> int:
     targets = _targets()
     total = sum(p.stat().st_size for p in targets)
     free = shutil.disk_usage(DATA_DIR).free
@@ -43,7 +43,8 @@ def run(dest_root: Path | None = None) -> int:
     if free - total < MIN_FREE_AFTER:
         print("⛔ توقف: المساحة الحرة ستنزل تحت 1.5GB بعد النسخ — لم يُنسخ شيء.")
         return 1
-    dest = (dest_root or DATA_DIR / "backups") / date.today().isoformat()
+    folder = date.today().isoformat() + (f"-{label}" if label else "")
+    dest = (dest_root or DATA_DIR / "backups") / folder
     dest.mkdir(parents=True, exist_ok=True)
     for src in targets:
         out = dest / src.name
@@ -61,4 +62,4 @@ def run(dest_root: Path | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(run(label=sys.argv[1] if len(sys.argv) > 1 else ""))
