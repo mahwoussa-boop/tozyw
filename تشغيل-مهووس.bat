@@ -71,10 +71,12 @@ if defined VENV_OK (
     )
 )
 
-REM ---- [3/5] open firewall port 8502 ----
+REM ---- [3/5] open firewall port 8502 (idempotent + reliable) ----
 echo [3/5] Opening firewall ^(port 8502^)...
-netsh advfirewall firewall delete rule name="Mahwous Pricing LAN" >nul 2>&1
-netsh advfirewall firewall add rule name="Mahwous Pricing LAN" dir=in action=allow protocol=TCP localport=8502 >nul 2>&1
+REM PowerShell New-NetFirewallRule اوثق من netsh؛ ينشئ القاعدة مرة واحدة لكل الشبكات.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if(-not(Get-NetFirewallRule -DisplayName 'Mahwous Pricing LAN' -ErrorAction SilentlyContinue)){New-NetFirewallRule -DisplayName 'Mahwous Pricing LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8502 -Profile Any | Out-Null}" >nul 2>&1
+REM احتياط: netsh (يعمل إن غابت وحدة NetSecurity)
+netsh advfirewall firewall show rule name="Mahwous Pricing LAN" >nul 2>&1 || netsh advfirewall firewall add rule name="Mahwous Pricing LAN" dir=in action=allow protocol=TCP localport=8502 >nul 2>&1
 
 REM ---- [4/5] keep the PC awake while server runs ----
 echo [4/5] Enabling keep-awake...
