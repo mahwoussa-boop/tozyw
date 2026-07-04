@@ -8,7 +8,7 @@
 ```
 .venv/Scripts/python.exe -m pytest -q --ignore=tests/test_api.py
 ```
-الأساس الأخضر المعروف على **master**: **957 passed, 0 failed** (2026-07-04؛ ~22s). نقص العدد أو أي فشل ⇒ **تراجَع فوراً، لا تُكمل**.
+الأساس الأخضر المعروف على **master**: **960 passed, 0 failed** (2026-07-04؛ ~22s). نقص العدد أو أي فشل ⇒ **تراجَع فوراً، لا تُكمل**.
 - `tests/test_api.py` يُستبعد لأن `fastapi` غير مثبّت — فجوة بيئة لا خطأ كود.
 - `ruff` غير مثبّت ⇒ للتحقّق النحوي استخدم `python -m py_compile <file>`.
 - خطّاف **git pre-commit** يفرض هذه البوّابة تلقائياً ويمنع أي commit فاشل.
