@@ -176,8 +176,13 @@ class AppState:
         """
         if not self.sections:
             return False
+        # تخسيس اللقطة: عمود «الوصف» (~95MB مُسلسَلاً، بلا قارئ حي من اللقطة)
+        # يُسقَط من النسخة المُسلسَلة فقط — drop يعيد نسخة والكتالوج الحي لا يُمَس.
+        oc = self.our_catalog
+        if oc is not None and "الوصف" in getattr(oc, "columns", ()):
+            oc = oc.drop(columns=["الوصف"])
         snapshot = {
-            "our_catalog": self.our_catalog,
+            "our_catalog": oc,
             "sections": self.sections,
             "missing_df": self.missing_df,
             "analysis_results": self.analysis_results,
