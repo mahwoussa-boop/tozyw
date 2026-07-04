@@ -98,7 +98,20 @@ echo.
 
 set "DATA_DIR=%~dp0data"
 start "" http://localhost:8502
+
+REM ---- auto-restart on crash; the stop button (ايقاف-مهووس.bat)
+REM      drops data\.stop_requested so the loop exits cleanly ----
+if exist "data\.stop_requested" del "data\.stop_requested" >nul 2>&1
+:serve_loop
 ".venv\Scripts\python.exe" -m streamlit run app.py --server.address 0.0.0.0 --server.port 8502 --server.headless true --browser.gatherUsageStats false
+if exist "data\.stop_requested" (
+    del "data\.stop_requested" >nul 2>&1
+    goto server_stopped
+)
+echo Server stopped unexpectedly - restarting in 5 seconds...
+timeout /t 5 /nobreak >nul
+goto serve_loop
+:server_stopped
 
 echo.
 echo Server stopped. Press any key to close.
