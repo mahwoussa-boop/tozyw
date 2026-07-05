@@ -26,6 +26,7 @@ from ui.pages import (
     excluded,
     missing,
     new_at_competitors,
+    opportunity_radar,
     price_lower,
     price_raise,
     processed,
@@ -329,6 +330,7 @@ PAGES: dict[str, Callable[[AppState, StateStore, Container], None]] = {
     "🔄 إعادة التوزيع": _redistribute,
     "✅ تمت المعالجة": _processed,
     "🕷️ كشط المنافسين": _scraper,
+    "🎯 رادار الفرص": opportunity_radar.render,
 }
 
 
