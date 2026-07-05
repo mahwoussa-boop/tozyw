@@ -3,8 +3,9 @@
 صفحة عرض خالصة تستهلك ``services.opportunity_service`` (لا تكرّر منطق الدرجة ولا
 الـSQL — تستورده). تعرض أعلى المنتجات نفاداً/طلباً لدى المنافسين لالتقاطها.
 
-قراءة فقط تماماً: الخدمة تفتح القاعدة بوضع ``mode=ro``؛ هذه الصفحة لا تكتب شيئاً
-ولا تمسّ التسعير/المطابقة/الإرسال. أي فلتر هنا هو عرضٌ فقط لا يمسّ المحرّك.
+القراءة عبر الخدمة (``mode=ro``). الكتابة الوحيدة: سطرُ قرارٍ إلحاقيّ في
+``price_history`` عند «موافقة/تعديل» (``append_price_decision``) — لا إرسال خارجيّ
+إطلاقاً (كتابة في القاعدة فقط) ولا لمس our_catalog/التسعير/المطابقة. أي فلتر عرضٌ فقط.
 """
 from __future__ import annotations
 
@@ -23,6 +24,29 @@ def _is_sample(norm_name: str) -> bool:
     """هل الاسم يبدو عيّنة/تستر صغيرة؟ (تصفية عرض فقط)."""
     n = norm_name or ""
     return any(hint in n for hint in _SAMPLE_HINTS)
+
+
+def _last_decisions() -> dict:
+    """آخر قرار مسجَّل لكل منتج من price_history (قراءة فقط، mode=ro).
+
+    يعيد ``{product_name: (decision, our_price, date)}``؛ ``{}`` عند غياب
+    البيانات/الجدول — لا يكسر الصفحة. (لا يكتب شيئاً.)
+    """
+    import sqlite3
+    try:
+        from utils.data_paths import get_data_db_path
+        path = get_data_db_path("pricing_v18.db")
+        conn = sqlite3.connect("file:" + path.replace("\\", "/") + "?mode=ro", uri=True)
+        try:
+            cur = conn.execute(
+                "SELECT product_name, decision, our_price, date FROM price_history "
+                "WHERE id IN (SELECT MAX(id) FROM price_history GROUP BY product_name)"
+            )
+            return {r[0]: (r[1], r[2], r[3]) for r in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception:
+        return {}
 
 
 def render(state: Any = None, store: Any = None, container: Any = None) -> None:
@@ -87,3 +111,50 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
         for o in opps
     ])
     st.dataframe(df, hide_index=True, width="stretch")
+
+    # ── اعتماد الأسعار: يكتب سطراً إلحاقيّاً في price_history فقط (لا إرسال) ──
+    st.divider()
+    st.subheader("✍️ اعتماد الأسعار")
+    st.caption(
+        "«موافقة» تعتمد السعر المقترَح · «تعديل» تعتمد قيمتك — كلاهما يُسجَّل حدثاً "
+        "مستقلاً في سجلّ القرارات (price_history). لا إرسال إلى أي مكان."
+    )
+    from utils.db_manager import append_price_decision  # استيراد كسول (كتابة القاعدة)
+
+    last = _last_decisions()
+    for idx, o in enumerate(opps):
+        median = o.price_median or 0
+        suggested = o.suggested_price
+        c_name, c_appr, c_val, c_edit = st.columns([5, 1.9, 1.8, 1.3])
+        c_name.markdown(f"**{o.norm_name[:52]}**")
+        prev = last.get(o.norm_name)
+        if prev:
+            c_name.caption(f"آخر قرار: {prev[0]} · {prev[1]:g} ر.س · {prev[2]}")
+
+        # ✅ موافقة بالسعر المقترَح (إن وُجد)
+        if suggested is not None:
+            if c_appr.button(f"✅ موافقة ({suggested:g})", key=f"opp_appr_{idx}"):
+                append_price_decision(
+                    o.norm_name, our_price=suggested, price=median,
+                    decision="approved",
+                )
+                st.success(
+                    f"✅ سُجِّلت موافقة على «{o.norm_name[:36]}» بسعر {suggested:g} ر.س."
+                )
+        else:
+            c_appr.caption("لا سعر مقترَح")
+
+        # ✏️ تعديل: حقل رقمي + زرّ
+        default_val = float(suggested if suggested is not None else median)
+        new_val = c_val.number_input(
+            "تعديل السعر", min_value=0.0, value=default_val, step=1.0,
+            key=f"opp_editval_{idx}", label_visibility="collapsed",
+        )
+        if c_edit.button("✏️ تعديل", key=f"opp_editbtn_{idx}"):
+            append_price_decision(
+                o.norm_name, our_price=round(new_val), price=median,
+                decision="edited",
+            )
+            st.success(
+                f"✏️ سُجِّل تعديل «{o.norm_name[:36]}» إلى {round(new_val):g} ر.س."
+            )
