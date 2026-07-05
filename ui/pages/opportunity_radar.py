@@ -80,6 +80,7 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
             "أدنى": o.price_min,
             "وسيط": o.price_median,
             "أعلى": o.price_max,
+            "السعر المقترَح": o.suggested_price if o.suggested_price is not None else "—",
             "التقييم": round(o.rating_avg, 2) if o.rating_avg is not None else None,
             "لدينا": "نعم" if o.in_our_catalog else "لا",
         }
