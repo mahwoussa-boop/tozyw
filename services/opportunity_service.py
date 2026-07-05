@@ -36,6 +36,10 @@ MIN_STORE_COUNT = 3
 # مرجع تطبيع التقييم (سلّم التقييم 0..5).
 RATING_SCALE = 5.0
 
+# ── ثوابت السعر المقترَح (شفّافة قابلة للضبط — لا أرقام سحرية مدفونة) ──────────
+UNDERCUT_SAR = 1.0   # نُنزل ريالاً واحداً تحت أرخص منافس *متوفّر* (اقتطاع بسيط لكسب السعر)
+BAND_PCT = 0.20      # حاجز أمان: السعر المقترَح يبقى ضمن ±20% من وسيط السوق (يمنع الشذوذ)
+
 
 @dataclass
 class Opportunity:
@@ -46,9 +50,11 @@ class Opportunity:
     price_min: Optional[float]
     price_median: Optional[float]
     price_max: Optional[float]
+    instock_price_min: Optional[float]   # أقل سعر لدى متجرٍ *متوفّر* — مرجع الاقتطاع
     rating_avg: Optional[float]      # متوسط التقييم (NULL متجاهَل في الحساب)
     rating_count: int
     in_our_catalog: bool             # عرض فقط — لا يدخل الدرجة
+    suggested_price: Optional[float]     # السعر المقترَح (compute_suggested_price) — عرض فقط
     score: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
@@ -70,6 +76,31 @@ def score_row(row: dict[str, Any], max_store_count: int) -> float:
     return W_STOCKOUT * stockout + W_DEMAND * demand + W_RATING * rating
 
 
+def compute_suggested_price(
+    instock_price_min: Optional[float],
+    price_min: Optional[float],
+    price_median: Optional[float],
+    cost: Optional[float] = None,
+) -> Optional[float]:
+    """
+    سعر مقترَح شفّاف: **أرخص بريال من أقل منافس متوفّر**، مضبوطاً داخل حاجز ±20%
+    من وسيط السوق (يمنع الشذوذ)، مع أرضية تكلفة خامدة الآن (cost=0 دائماً).
+    دالة خالصة (بلا SQL/قاعدة) — تُعيد ``None`` عند نقص البيانات.
+    """
+    # المرجع = أقل سعر لدى متجرٍ متوفّر؛ فإن لم يوجد (نفاد كامل) فأقل سعر إطلاقاً.
+    ref = instock_price_min if (instock_price_min and instock_price_min > 0) else price_min
+    # بلا مرجع صالح أو بلا وسيط صالح ⇒ بيانات غير كافية.
+    if not ref or ref <= 0 or not price_median or price_median <= 0:
+        return None
+    raw = ref - UNDERCUT_SAR                    # الهدف: أقل بريال من أرخص متوفّر
+    floor = price_median * (1 - BAND_PCT)       # لا تنزل تحت 80% من وسيط السوق
+    ceiling = price_median * (1 + BAND_PCT)     # لا تصعد فوق 120% من وسيط السوق
+    price = min(max(raw, floor), ceiling)       # اضبط ضمن الحاجز [floor, ceiling]
+    if cost and cost > 0:                       # أرضية التكلفة (خامدة: cost=0 حالياً)
+        price = max(price, cost)
+    return round(price)
+
+
 def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     """
     دالة خالصة: تحوّل صفوف التجميع الخام إلى ``Opportunity`` مُدرَّجة،
@@ -81,6 +112,7 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     max_store_count = max(int(r["store_count"]) for r in rows)
     out: list[Opportunity] = []
     for r in rows:
+        instock_min = r.get("instock_price_min")
         opp = Opportunity(
             norm_name=r["norm_name"],
             store_count=int(r["store_count"]),
@@ -88,9 +120,14 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
             price_min=r.get("price_min"),
             price_median=r.get("price_median"),
             price_max=r.get("price_max"),
+            instock_price_min=instock_min,
             rating_avg=r.get("rating_avg"),
             rating_count=int(r.get("rating_count") or 0),
             in_our_catalog=bool(r.get("in_our_catalog")),
+            # cost=None حالياً (cost_price كلها 0 في الكتالوج — أرضية التكلفة خامدة).
+            suggested_price=compute_suggested_price(
+                instock_min, r.get("price_min"), r.get("price_median"), cost=None,
+            ),
             score=score_row(r, max_store_count),
         )
         out.append(opp)
@@ -127,6 +164,8 @@ agg AS (
                AS out_stores,
            MIN(CASE WHEN price > 0 THEN price END) AS price_min,
            MAX(CASE WHEN price > 0 THEN price END) AS price_max,
+           -- أقل سعر لدى متجرٍ متوفّر (availability=1) — مرجع الاقتطاع للسعر المقترَح
+           MIN(CASE WHEN price > 0 AND availability = 1 THEN price END) AS instock_price_min,
            AVG(rating_avg)   AS rating_avg,   -- AVG يتجاهل NULL تلقائياً
            SUM(rating_count) AS rating_count
     FROM base
@@ -138,6 +177,7 @@ SELECT a.nn                                        AS norm_name,
        a.price_min                                 AS price_min,
        m.price_median                              AS price_median,
        a.price_max                                 AS price_max,
+       a.instock_price_min                         AS instock_price_min,
        a.rating_avg                                AS rating_avg,
        a.rating_count                              AS rating_count,
        CASE WHEN EXISTS (
