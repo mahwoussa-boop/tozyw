@@ -582,6 +582,40 @@ def upsert_price_history(product_name, competitor, price,
         conn.close()
 
 
+def append_price_decision(product_name, our_price, competitor="", price=0,
+                          match_score=0, decision="", product_id=""):
+    """
+    يسجّل قرار تسعير **إلحاقيّاً** في price_history: سطرٌ جديد دائماً (INSERT صرف،
+    بلا SELECT-ثم-UPDATE وبلا استبدال) — فتُحفظ رحلة القرار كاملةً بترتيبها الزمني.
+
+    عمداً منفصلة عن ``upsert_price_history`` (التي تستبدل سعر اليوم في مكانه فتمحو
+    تعدّد القرارات في اليوم الواحد). هذه تضيف كل قرار كحدثٍ مستقل لا يُمحى.
+
+    - date: طابع زمني بدقّة الثانية ليتمايز أكثر من قرارٍ في اليوم نفسه.
+    - our_price: السعر المعتمَد (المقترَح أو المعدَّل). price: مرجع السوق وقتها
+      (وسيط عادةً). decision ∈ {"approved","edited"}. diff = our_price - price.
+    تكتب في price_history فقط، تفتح get_db() وتعمل commit — لا تمسّ أي جدولٍ آخر.
+    """
+    conn = get_db()
+    try:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")  # دقّة الثانية (تمايز اليوم)
+        try:
+            diff = float(our_price) - float(price)
+        except (TypeError, ValueError):
+            diff = 0
+        conn.execute(
+            """INSERT INTO price_history
+               (date,product_name,competitor,price,our_price,diff,
+                match_score,decision,product_id)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (ts, product_name, competitor, price, our_price, diff,
+             match_score, decision, product_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def get_price_history(product_name, competitor="", limit=30):
     try:
         conn = get_db()
