@@ -91,7 +91,7 @@ def _render_zero_quantity(st: Any, rowd: dict, wkey: str) -> None:
         ok = st.checkbox("أؤكّد تحديث المخزون", key=f"ok_{wkey}",
                          help="حماية من التصفير العرضي")
         if st.button("📦 تحديث المخزون (Make)", key=f"b_{wkey}",
-                     disabled=not ok, width="stretch"):
+                     disabled=not ok, use_container_width=True):
             _send_quantity(st, pid, name, int(qty))
 
 
@@ -202,7 +202,7 @@ def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None
         comp_price = 0.0
     suggested = max(comp_price - 1, 0.0) if comp_price > 0 else 0.0
 
-    c_price, c_send, c_hide = st.columns([2, 3, 1.5])
+    c_price, c_send, c_hide = st.columns([2.5, 3.5, 1.5])
     with c_price:
         st.number_input(
             "💰 السعر (ر.س)", min_value=0.0, value=float(suggested), step=1.0,
@@ -211,21 +211,19 @@ def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None
         )
     with c_send:
         if owned:
-            st.button("✅ تملكه — لا إضافة", key=f"nac_send_{wkey}",
-                      disabled=True, width="stretch",
-                      help="هذا المنتج موجود في كتالوجك — لا حاجة لإضافته")
+            st.success("✅ تملكه — لا إضافة")
         else:
             if st.button("🚀 تجهيز وإرسال Make", key=f"nac_send_{wkey}",
-                         width="stretch"):
+                         type="primary", use_container_width=True):
                 _enrich_and_send_single(st, state, rowd, wkey)
             # ظهر فقط بعد احتجاز بوابة التكرار: إرسال متعمّد رغم التشابه.
             if st.session_state.get(f"_nac_held_{wkey}") and st.button(
-                "🚀 أرسله رغم التشابه", key=f"nac_sendf_{wkey}", width="stretch",
+                "🚀 أرسله رغم التشابه", key=f"nac_sendf_{wkey}", use_container_width=True,
                 help="يتخطّى بوابة منع التكرار — للنُّسخ المختلفة (تركيز/حجم)",
             ):
                 _enrich_and_send_single(st, state, rowd, wkey, force=True)
     with c_hide:
-        if st.button("❌", key=f"nac_hide_{wkey}", width="stretch",
+        if st.button("❌ تجاهل", key=f"nac_hide_{wkey}", use_container_width=True,
                      help="تجاهل / إخفاء هذا المنتج"):
             _hide_product(st, state, rowd)
 

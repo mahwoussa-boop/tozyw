@@ -24,15 +24,20 @@ from ui.pages import (
     approved,
     dashboard,
     excluded,
+    make_automation,
     missing,
     new_at_competitors,
     opportunity_radar,
     price_lower,
     price_raise,
     processed,
+    product_factory,
     redistribute,
     review,
     scraper,
+    settings,
+    smart_automation,
+    trash_bin,
 )
 from ui.reconcile import reconcile_state
 from ui.state_manager import AppState, StateStore, StreamlitStore
@@ -49,11 +54,12 @@ if not _access_code:
 elif st.session_state.get("_authed") is not True:
     st.markdown("### 🔒 «مهووس» — أدخل كود الدخول")
     _entered = st.text_input("كود الدخول", type="password", key="_access_input")
-    if st.button("دخول", key="_access_btn"):
+    if st.button("دخول", key="_access_btn", type="primary", use_container_width=True):
         if verify_code(_entered, _access_code):
             st.session_state["_authed"] = True
             st.rerun()
-        st.error("❌ كود غير صحيح")
+        else:
+            st.error("❌ كود غير صحيح")
     st.stop()  # لا تُعرض أي صفحة قبل الدخول
 
 
@@ -169,7 +175,7 @@ def _run_v4_post_analysis(
             sec_df = sections.get(sec_name)
             if sec_df is not None and not sec_df.empty:
                 prices = []
-                for _, row in sec_df.iterrows():
+                for row in sec_df.to_dict('records'):
                     our_p = float(row.get(COL_OUR_PRICE, 0) or 0)
                     comp_p = float(row.get(COL_COMP_PRICE, 0) or 0)
                     if our_p > 0:
@@ -229,7 +235,7 @@ def _run_v4_post_analysis(
         for sec_name in ("price_raise", "price_lower", "approved"):
             sec_df = sections.get(sec_name)
             if sec_df is not None and not sec_df.empty:
-                for _, row in sec_df.head(100).iterrows():
+                for row in sec_df.head(100).to_dict('records'):
                     our_p = float(row.get(COL_OUR_PRICE, 0) or 0)
                     comp_p = float(row.get(COL_COMP_PRICE, 0) or 0)
                     comp_name = str(row.get(COL_COMP_STORE, "unknown"))
@@ -318,6 +324,31 @@ def _section(page: Any) -> Callable[..., None]:
     return _render
 
 
+def _settings_page(state: AppState, store: StateStore, container: Container) -> None:
+    """صفحة الإعدادات."""
+    settings.render(state, container=container)
+
+
+def _trash_bin(state: AppState, store: StateStore, container: Container) -> None:
+    """صفحة سلة المحذوفات."""
+    trash_bin.render(state, container=container)
+
+
+def _make_automation(state: AppState, store: StateStore, container: Container) -> None:
+    """صفحة أتمتة Make."""
+    make_automation.render(state, container=container)
+
+
+def _smart_automation(state: AppState, store: StateStore, container: Container) -> None:
+    """صفحة الأتمتة الذكية."""
+    smart_automation.render(state, container=container)
+
+
+def _product_factory(state: AppState, store: StateStore, container: Container) -> None:
+    """صفحة مصنع المنتجات."""
+    product_factory.render(state, container=container)
+
+
 PAGES: dict[str, Callable[[AppState, StateStore, Container], None]] = {
     "📊 لوحة التحكم": _dashboard,
     "🆕 جديد عند المنافسين": _new_at_comp,
@@ -331,6 +362,11 @@ PAGES: dict[str, Callable[[AppState, StateStore, Container], None]] = {
     "✅ تمت المعالجة": _processed,
     "🕷️ كشط المنافسين": _scraper,
     "🎯 رادار الفرص": opportunity_radar.render,
+    "⚡ أتمتة Make": _make_automation,
+    "🔄 الأتمتة الذكية": _smart_automation,
+    "✨ مصنع المنتجات": _product_factory,
+    "🗑️ سلة المحذوفات": _trash_bin,
+    "⚙️ الإعدادات": _settings_page,
 }
 
 

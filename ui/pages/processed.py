@@ -145,12 +145,14 @@ def _build_card_html(entry: dict) -> str:
         )
 
     return (
-        f'<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;'
-        f'background:#0f172a;border:1px solid #1F2937;border-top:3px solid {color};'
-        f'border-radius:12px;margin:6px 0;direction:rtl;font-family:Tajawal,sans-serif">'
+        f'<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 14px;'
+        f'background:linear-gradient(180deg,#0f172a,#0e1118);border:1px solid #1F2937;'
+        f'border-top:3px solid {color};border-radius:14px;margin:8px 0;'
+        f'direction:rtl;font-family:Tajawal,sans-serif;'
+        f'transition:transform .15s,box-shadow .15s" class="mhw-processed-card">'
         f'{img_html}'
         f'<div style="flex:1;min-width:0">'
-        f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
+        f'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
         f'{name_html}'
         f'{badge}'
         f'</div>'

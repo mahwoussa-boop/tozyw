@@ -329,20 +329,20 @@ def _vl_row(comp: Mapping[str, Any], our_price: float, currency: str) -> str:
 def comparison_card_css() -> str:
     return f"""<style>
 .mhw-card,.mhw-card *{{font-family:'Tajawal',sans-serif;box-sizing:border-box}}
-.mhw-card{{background:{_CARD};border:1px solid {_BORDER};
-  border-top:3px solid var(--ac,{_OURS});border-radius:14px;margin:8px 0;
+.mhw-card{{background:linear-gradient(180deg,{_CARD} 0%,#0e1118 100%);border:1px solid {_BORDER};
+  border-top:3px solid var(--ac,{_OURS});border-radius:16px;margin:10px 0;
   overflow:hidden;direction:rtl;color:{_NAME};
-  transition:box-shadow .2s ease,transform .15s ease}}
-.mhw-card:hover{{box-shadow:0 4px 24px rgba(0,0,0,.35);transform:translateY(-1px)}}
+  transition:box-shadow .3s ease,transform .2s ease}}
+.mhw-card:hover{{box-shadow:0 8px 32px rgba(0,0,0,.4);transform:translateY(-2px)}}
 
 /* ── شارة العروض (📦) — رأس البطاقة، نيلي متدرّج، لا يكسر الحَلَبة ── */
 .mhw-head{{display:flex;justify-content:flex-start;align-items:center;
-  gap:7px;padding:10px 12px 0}}
+  gap:8px;padding:12px 14px 0}}
 .mhw-offers-badge{{background:linear-gradient(135deg,#6366F1,#818CF8);
-  color:#fff;font-size:.74rem;font-weight:700;padding:3px 11px;border-radius:12px;
+  color:#fff;font-size:.76rem;font-weight:800;padding:4px 12px;border-radius:14px;
   display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
-  box-shadow:0 2px 6px rgba(99,102,241,.3)}}
-.mhw-crit-badge{{font-size:.74rem;font-weight:800;padding:3px 11px;border-radius:12px;
+  box-shadow:0 2px 8px rgba(99,102,241,.35)}}
+.mhw-crit-badge{{font-size:.76rem;font-weight:800;padding:4px 12px;border-radius:14px;
   display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:help}}
 .mhw-pulse{{width:8px;height:8px;border-radius:50%;background:#FDE047;flex-shrink:0;
   box-shadow:0 0 0 0 rgba(253,224,71,.7);animation:mhwPulse 1.6s infinite}}
@@ -352,79 +352,83 @@ def comparison_card_css() -> str:
   100%{{box-shadow:0 0 0 0 rgba(253,224,71,0)}}
 }}
 
-.ar{{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;padding:12px;
+.ar{{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;padding:14px;
   align-items:start;min-width:0;overflow:hidden}}
-.ar-side{{display:flex;flex-direction:column;gap:7px;text-align:center;min-width:0;overflow:hidden}}
-.ar-nm{{font-size:1.04rem;font-weight:700;line-height:1.35;min-height:2.7em;
+.ar-side{{display:flex;flex-direction:column;gap:8px;text-align:center;min-width:0;overflow:hidden}}
+.ar-nm{{font-size:1.06rem;font-weight:700;line-height:1.4;min-height:2.8em;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}
 .ar-nm a:hover{{opacity:.85}}
-.ar-sq{{height:132px;display:flex;align-items:center;justify-content:center}}
-.ar-sq>div{{width:132px;height:132px}}
+.ar-sq{{height:140px;display:flex;align-items:center;justify-content:center}}
+.ar-sq>div{{width:140px;height:140px}}
 .ar-side.ours .ar-sq>div{{border-color:{_OURS}}}
 .ar-side.comp .ar-sq>div{{border-color:{_COMP}}}
-.ar-sub{{font-size:.74rem;color:{_MUTED}}}
+.ar-sub{{font-size:.76rem;color:{_MUTED}}}
 
 .ar-vs{{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:6px;height:100%;padding-top:1em}}
-.ar-prices{{display:flex;align-items:center;justify-content:center;gap:1.5rem}}
+  gap:8px;height:100%;padding-top:1.2em}}
+.ar-prices{{display:flex;align-items:center;justify-content:center;gap:1.8rem}}
 .ar-pcol{{text-align:center;min-width:0}}
-.ar-pl{{font-size:.7rem;color:{_MUTED};margin-bottom:2px}}
-.ar-p{{font-size:2rem;font-weight:900;line-height:1.1}}
-.ar-p small{{font-size:.62rem;color:{_MUTED};margin-inline-start:2px}}
+.ar-pl{{font-size:.72rem;color:{_MUTED};margin-bottom:3px}}
+.ar-p{{font-size:2.2rem;font-weight:900;line-height:1.1}}
+.ar-p small{{font-size:.64rem;color:{_MUTED};margin-inline-start:2px}}
 .ar-p.ours{{color:{_OURS}}}
 .ar-p.comp{{color:{_COMP}}}
-.ar-badge{{font-size:1.05rem;font-weight:900;color:{_MUTED};background:#0e1628;
-  border:1px solid {_BORDER};border-radius:50%;width:42px;height:42px;
+.ar-badge{{font-size:1.1rem;font-weight:900;color:{_MUTED};background:#0e1628;
+  border:1px solid {_BORDER};border-radius:50%;width:44px;height:44px;
   display:flex;align-items:center;justify-content:center;flex-shrink:0}}
-.ar-diff{{font-size:.82rem;font-weight:700;padding:3px 12px;border-radius:8px;margin-top:4px}}
+.ar-diff{{font-size:.84rem;font-weight:700;padding:4px 14px;border-radius:10px;margin-top:6px}}
 
-.vl{{padding:2px 12px 10px}}
-.vl-t{{font-size:.86rem;font-weight:700;color:{_MUTED};margin:2px 0 6px;
-  border-top:1px dashed {_BORDER};padding-top:8px}}
-.vl-r{{display:flex;align-items:center;gap:10px;padding:7px 9px;
-  background:rgba(15,23,42,.6);border:1px solid {_BORDER};border-radius:10px;margin:5px 0}}
-.vl-sq>div{{width:54px;height:54px}}
+.vl{{padding:4px 14px 12px}}
+.vl-t{{font-size:.88rem;font-weight:700;color:{_MUTED};margin:4px 0 8px;
+  border-top:1px dashed {_BORDER};padding-top:10px}}
+.vl-r{{display:flex;align-items:center;gap:12px;padding:8px 10px;
+  background:rgba(15,23,42,.6);border:1px solid {_BORDER};border-radius:12px;margin:6px 0;
+  transition:background .15s}}
+.vl-r:hover{{background:rgba(15,23,42,.85)}}
+.vl-sq>div{{width:56px;height:56px}}
 .vl-i{{flex:1;min-width:0}}
-.vl-n{{font-size:.96rem;font-weight:700;color:{_NAME};line-height:1.3;
+.vl-n{{font-size:.98rem;font-weight:700;color:{_NAME};line-height:1.3;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .vl-n a:hover{{opacity:.85}}
-.vl-m{{font-size:.76rem;color:{_MUTED};margin-top:3px;display:flex;gap:9px;flex-wrap:wrap}}
-.vl-pr{{text-align:center;min-width:86px;flex-shrink:0}}
-.vl-pp{{font-size:1.18rem;font-weight:900;line-height:1.1}}
-.vl-d{{font-size:.74rem;font-weight:700;margin-top:1px}}
-.mhw-empty{{padding:14px;text-align:center;color:{_MUTED};font-size:.9rem}}
+.vl-m{{font-size:.78rem;color:{_MUTED};margin-top:3px;display:flex;gap:10px;flex-wrap:wrap}}
+.vl-pr{{text-align:center;min-width:90px;flex-shrink:0}}
+.vl-pp{{font-size:1.22rem;font-weight:900;line-height:1.1}}
+.vl-d{{font-size:.76rem;font-weight:700;margin-top:2px}}
+.mhw-empty{{padding:16px;text-align:center;color:{_MUTED};font-size:.92rem}}
 
 /* ── بطاقة المفقودات (منتج مفقود + إشارات) ── */
-.ms{{display:flex;align-items:flex-start;gap:11px;padding:12px}}
-.ms-sq>div{{width:104px;height:104px}}
-.ms-i{{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}}
-.ms-badges{{display:flex;gap:6px;flex-wrap:wrap}}
-.ms-bdg{{font-size:.72rem;font-weight:700;padding:2px 9px;border-radius:8px}}
-.ms-nm{{font-size:1.08rem;font-weight:700;color:{_NAME};line-height:1.35;
+.ms{{display:flex;align-items:flex-start;gap:12px;padding:14px}}
+.ms-sq>div{{width:108px;height:108px}}
+.ms-i{{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}}
+.ms-badges{{display:flex;gap:7px;flex-wrap:wrap}}
+.ms-bdg{{font-size:.74rem;font-weight:700;padding:3px 10px;border-radius:10px}}
+.ms-nm{{font-size:1.1rem;font-weight:700;color:{_NAME};line-height:1.4;
   word-wrap:break-word}}
 .ms-nm a:hover{{opacity:.85}}
-.ms-meta{{font-size:.8rem;color:{_MUTED};display:flex;gap:9px;flex-wrap:wrap}}
-.ms-rev{{font-size:.78rem;font-weight:700;color:#60A5FA;
+.ms-meta{{font-size:.82rem;color:{_MUTED};display:flex;gap:10px;flex-wrap:wrap}}
+.ms-rev{{font-size:.8rem;font-weight:700;color:#60A5FA;
   background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.35);
-  border-radius:8px;padding:4px 9px}}
+  border-radius:10px;padding:5px 10px}}
 .ms-rev span{{color:{_MUTED};font-weight:400}}
-.ms-stores{{font-size:.74rem;color:{_MUTED}}}
-.ms-pr{{text-align:center;min-width:96px;flex-shrink:0;display:flex;
-  flex-direction:column;gap:3px;align-items:center}}
-.ms-pp{{font-size:1.5rem;font-weight:900;color:{_COMP};line-height:1.05}}
-.ms-pp small{{font-size:.56rem;color:{_MUTED};margin-inline-start:2px}}
-.ms-sg{{font-size:.72rem;color:{_GREEN};font-weight:700}}
-.ms-tag{{font-size:.72rem;font-weight:700;padding:2px 9px;border-radius:8px;margin-top:2px}}
+.ms-stores{{font-size:.76rem;color:{_MUTED}}}
+.ms-pr{{text-align:center;min-width:100px;flex-shrink:0;display:flex;
+  flex-direction:column;gap:4px;align-items:center}}
+.ms-pp{{font-size:1.6rem;font-weight:900;color:{_COMP};line-height:1.05}}
+.ms-pp small{{font-size:.58rem;color:{_MUTED};margin-inline-start:2px}}
+.ms-sg{{font-size:.74rem;color:{_GREEN};font-weight:700}}
+.ms-tag{{font-size:.74rem;font-weight:700;padding:3px 10px;border-radius:10px;margin-top:3px}}
 
-@media (max-width:520px){{
-  .ar{{grid-template-columns:1fr;gap:6px}}
-  .ar-vs{{padding-top:6px}}
-  .ar-prices{{gap:.8rem}}
-  .ar-p{{font-size:1.5rem}}
-  .ar-badge{{width:34px;height:34px;font-size:.88rem}}
+@media (max-width:640px){{
+  .ar{{grid-template-columns:1fr;gap:8px}}
+  .ar-vs{{padding-top:8px}}
+  .ar-prices{{gap:1rem}}
+  .ar-p{{font-size:1.8rem}}
+  .ar-badge{{width:36px;height:36px;font-size:.92rem}}
+  .ar-sq>div{{width:120px;height:120px}}
 }}
-@media (max-width:360px){{
-  .ar-prices{{flex-wrap:wrap;gap:.5rem}}
+@media (max-width:400px){{
+  .ar-prices{{flex-wrap:wrap;gap:.6rem}}
+  .ar-sq>div{{width:100px;height:100px}}
 }}
 </style>
 """

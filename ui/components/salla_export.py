@@ -69,7 +69,7 @@ def render_salla_export(
     n = len(missing_df) if isinstance(missing_df, pd.DataFrame) else 0
     if st.button(
         f"📥 تصدير سلة الشامل ({n:,})", key=f"{key}_btn",
-        disabled=n == 0, width="stretch",
+        disabled=n == 0, use_container_width=True,
         help="ملف CSV بقالب سلة الرسمي (40 عمود + صفّ بيانات المنتج). "
              "تُستبعَد الصفوف بلا وصف صالح أو رابط صورة حقيقي.",
     ):
@@ -94,5 +94,5 @@ def render_salla_export(
     st.success(f"✅ جاهز: {exported:,} منتج مُصدَّر · {excluded:,} مُستبعَد")
     st.download_button(
         "⬇️ تنزيل ملف سلة (CSV)", data, "salla_shamel.csv", mime="text/csv",
-        key=f"{key}_dl", width="stretch",
+        key=f"{key}_dl", use_container_width=True,
     )

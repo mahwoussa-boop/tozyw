@@ -814,11 +814,11 @@ def render_expert_card(
     c1, c2, c3 = st.columns([1.7, 1, 1])
     chosen: Optional[str] = None
     if c1.button(f"✅ اعتماد المقترح ({_money(suggested)} ر.س)",
-                 key=f"xc_ok_{k}", type="primary", width="stretch"):
+                 key=f"xc_ok_{k}", type="primary", use_container_width=True):
         chosen = "approve"
-    if c2.button("✏️ تعديل يدوي", key=f"xc_edit_{k}", width="stretch"):
+    if c2.button("✏️ تعديل يدوي", key=f"xc_edit_{k}", use_container_width=True):
         chosen = "edit"
-    if c3.button("📥 أرشفة / رفض", key=f"xc_arch_{k}", width="stretch"):
+    if c3.button("📥 أرشفة / رفض", key=f"xc_arch_{k}", use_container_width=True):
         chosen = "archive"
     return chosen
 

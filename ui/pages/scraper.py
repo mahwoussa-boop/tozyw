@@ -59,7 +59,7 @@ def _render_scrape_all(st: object, scraper: ScraperService,
     if not scrapable:
         return
     if st.button(f"🚀 كشط الكل ({len(scrapable)} متجر)", type="primary",
-                 width="stretch"):
+                 use_container_width=True):
         bar = st.progress(0, text="بدء الكشط…")
 
         def _cb(i: int, n: int, name: str) -> None:
@@ -98,10 +98,11 @@ def _render_row(scraper: ScraperService, comp: Competitor, idx: int,
     else:
         col1.caption("⚪ لم يُكشط بعد")
 
-    if col2.button("🔄 كشط", key=f"sc_run_{idx}", disabled=not has_id):
+    if col2.button("🔄 كشط", key=f"sc_run_{idx}", disabled=not has_id,
+                   use_container_width=True):
         with st.spinner(f"جارٍ كشط «{comp.name}»…"):
             try:
-                saved = scraper.scrape_and_save(comp.mahally_store_id, comp.name)
+                saved = scraper.scrape_and_save(comp)
                 run = scraper.last_scrape_run(comp.name)
                 if run:
                     new_n = int(run.get("new_count", 0) or 0)
@@ -116,8 +117,9 @@ def _render_row(scraper: ScraperService, comp: Competitor, idx: int,
                     st.success(f"✅ حُفظ {saved:,} منتجاً من «{comp.name}»")
             except Exception as exc:
                 st.error(f"تعذّر الكشط: {exc}")
-    col3.button("🗑️", key=f"sc_rm_{idx}", disabled=not has_id,
-                on_click=_remove_cb, args=(scraper, comp.mahally_store_id))
+    col3.button("🗑️ حذف", key=f"sc_rm_{idx}", disabled=not has_id,
+                on_click=_remove_cb, args=(scraper, comp.mahally_store_id),
+                use_container_width=True)
 
 
 def _render_unlinked(st: object, unlinked: list[dict]) -> None:
@@ -131,10 +133,11 @@ def _render_unlinked(st: object, unlinked: list[dict]) -> None:
         f'</div>',
         unsafe_allow_html=True,
     )
+    import html
     rows = ""
     for e in unlinked:
-        name = (e.get("name") or "").strip() or "منافس"
-        url = (e.get("store_url") or "").strip()
+        name = html.escape((e.get("name") or "").strip() or "منافس")
+        url = html.escape((e.get("store_url") or "").strip())
         link = (
             f'<a href="{url}" target="_blank" rel="noopener" '
             f'style="color:#F59E0B;text-decoration:none">🔗 {url}</a>'

@@ -28,6 +28,11 @@ _SECTION_THEME: dict[str, dict[str, str]] = {
     "new_at_comp": {"color": "#14B8A6", "icon": "🆕", "label": "جديد عند المنافسين"},
     "ai_copilot":  {"color": "#6366F1", "icon": "🤖", "label": "مساعد التسعير"},
     "redistribute":{"color": "#8B5CF6", "icon": "🔄", "label": "إعادة التوزيع"},
+    "settings":    {"color": "#64748B", "icon": "⚙️", "label": "الإعدادات"},
+    "trash":       {"color": "#EF4444", "icon": "🗑️", "label": "سلة المحذوفات"},
+    "make":        {"color": "#F59E0B", "icon": "⚡", "label": "أتمتة Make"},
+    "automation":  {"color": "#8B5CF6", "icon": "🔄", "label": "الأتمتة الذكية"},
+    "factory":     {"color": "#EC4899", "icon": "✨", "label": "مصنع المنتجات"},
 }
 _DEFAULT_THEME: dict[str, str] = {"color": "#818CF8", "icon": "•", "label": "صفحة"}
 
@@ -51,39 +56,41 @@ def page_header_css() -> str:
     """أنماط الرأس الثابت + شريط التحكم اللاصق + الفلاتر المدمجة (تُحقن مرّة واحدة)."""
     return """<style>
 @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
-.mhw-hdr{position:sticky;top:0;z-index:99;background:#0b0b0d;direction:rtl;
+.mhw-hdr{position:sticky;top:0;z-index:99;background:linear-gradient(180deg,#0f0f12 0%,#0b0b0d 100%);direction:rtl;
   font-family:'Tajawal',sans-serif;display:flex;align-items:center;gap:10px;
-  padding:8px 12px;margin:0 0 6px;border-radius:0 0 12px 12px;
-  border:1px solid #1F2937;border-top:3px solid var(--ac,#818CF8)}
-.mhw-hdr .ic{font-size:1.25rem;line-height:1}
-.mhw-hdr .ttl{font-size:1.12rem;font-weight:900;color:#fafafa;white-space:nowrap}
-.mhw-hdr .cnt{font-size:.82rem;font-weight:700;color:var(--ac,#818CF8);
-  background:#16161a;border:1px solid #1F2937;border-radius:20px;padding:2px 10px}
+  padding:10px 14px;margin:0 0 8px;border-radius:0 0 14px 14px;
+  border:1px solid #1F2937;border-top:3px solid var(--ac,#818CF8);
+  box-shadow:0 4px 20px rgba(0,0,0,.3)}
+.mhw-hdr .ic{font-size:1.3rem;line-height:1}
+.mhw-hdr .ttl{font-size:1.15rem;font-weight:900;color:#fafafa;white-space:nowrap;letter-spacing:-.3px}
+.mhw-hdr .cnt{font-size:.85rem;font-weight:800;color:var(--ac,#818CF8);
+  background:#16161a;border:1px solid #1F2937;border-radius:20px;padding:3px 12px}
 .mhw-hdr .sub{font-size:.78rem;color:#94A3B8;margin-inline-start:auto;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55%}
 .mhw-hdr .chip{display:inline-block;background:#16161a;border:1px solid #1F2937;
-  border-radius:8px;padding:1px 8px;margin-inline-start:5px;color:#cbd5e1}
+  border-radius:8px;padding:2px 10px;margin-inline-start:5px;color:#cbd5e1;font-size:.72rem}
 
 /* ── شريط التحكم اللاصق (إحصائيات + شفافية — زجاجي) ── */
-.mhw-ctrl{position:sticky;top:3.4rem;z-index:98;
-  background:rgba(11,11,13,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+.mhw-ctrl{position:sticky;top:3.6rem;z-index:98;
+  background:rgba(15,15,18,.95);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
   border:1px solid #1F2937;border-top:2px solid var(--ac,#818CF8);
-  border-radius:0 0 10px 10px;padding:9px 14px 7px;
-  margin:-2px 0 8px;direction:rtl;font-family:'Tajawal',sans-serif}
-.mhw-ctrl .st-row{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
-.mhw-ctrl .st-i{font-size:.82rem;color:#94A3B8;white-space:nowrap}
-.mhw-ctrl .st-i b{font-weight:900;color:#E2E8F0;font-size:1.08rem}
-.mhw-ctrl .st-tr{font-size:.72rem;color:#64748B;margin-inline-start:auto}
+  border-radius:0 0 12px 12px;padding:10px 16px 8px;
+  margin:-2px 0 10px;direction:rtl;font-family:'Tajawal',sans-serif;
+  box-shadow:0 2px 12px rgba(0,0,0,.2)}
+.mhw-ctrl .st-row{display:flex;gap:20px;flex-wrap:wrap;align-items:center}
+.mhw-ctrl .st-i{font-size:.84rem;color:#94A3B8;white-space:nowrap}
+.mhw-ctrl .st-i b{font-weight:900;color:#E2E8F0;font-size:1.1rem}
+.mhw-ctrl .st-tr{font-size:.74rem;color:#64748B;margin-inline-start:auto}
 
 /* ── شرائح الفلاتر النشطة (ذهبية مميزة) ── */
-.mhw-fchips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 2px;direction:rtl;
+.mhw-fchips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px;direction:rtl;
   font-family:'Tajawal',sans-serif}
-.mhw-fchip{font-size:.72rem;font-weight:700;color:#d4af37;
-  background:rgba(212,175,55,.1);border:1px solid rgba(212,175,55,.3);
-  border-radius:8px;padding:2px 10px;white-space:nowrap;
-  display:inline-flex;align-items:center;gap:3px;
-  transition:background .15s,border-color .15s}
-.mhw-fchip:hover{background:rgba(212,175,55,.18);border-color:rgba(212,175,55,.5)}
+.mhw-fchip{font-size:.74rem;font-weight:700;color:#d4af37;
+  background:rgba(212,175,55,.12);border:1px solid rgba(212,175,55,.35);
+  border-radius:10px;padding:3px 12px;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:4px;
+  transition:background .2s,border-color .2s,transform .15s}
+.mhw-fchip:hover{background:rgba(212,175,55,.22);border-color:rgba(212,175,55,.6);transform:translateY(-1px)}
 
 /* ── التصاق: إصلاح overflow للحاويات الأب في Streamlit ── */
 [data-testid="stMainBlockContainer"]{overflow:visible!important}
@@ -94,15 +101,19 @@ def page_header_css() -> str:
 div.stMainBlockContainer{overflow:visible!important}
 
 /* ── تجاوب الشريط اللاصق + الرأس على الهواتف ── */
-@media (max-width:520px){
-  .mhw-hdr{flex-wrap:wrap;gap:6px;padding:6px 10px}
-  .mhw-hdr .ttl{font-size:.98rem}
+@media (max-width:640px){
+  .mhw-hdr{flex-wrap:wrap;gap:6px;padding:8px 12px}
+  .mhw-hdr .ttl{font-size:1rem}
   .mhw-hdr .sub{max-width:100%;margin-inline-start:0}
-  .mhw-ctrl{padding:6px 10px 5px}
-  .mhw-ctrl .st-row{gap:10px}
-  .mhw-ctrl .st-i{font-size:.74rem}
-  .mhw-ctrl .st-i b{font-size:.92rem}
-  .mhw-fchip{font-size:.66rem;padding:1px 7px}
+  .mhw-ctrl{padding:8px 12px 6px}
+  .mhw-ctrl .st-row{gap:12px}
+  .mhw-ctrl .st-i{font-size:.76rem}
+  .mhw-ctrl .st-i b{font-size:.98rem}
+  .mhw-fchip{font-size:.68rem;padding:2px 8px}
+}
+@media (max-width:400px){
+  .mhw-hdr .ttl{font-size:.92rem}
+  .mhw-hdr .cnt{font-size:.75rem;padding:2px 8px}
 }
 </style>
 """

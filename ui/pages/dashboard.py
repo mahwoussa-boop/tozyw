@@ -1,4 +1,4 @@
-"""ui/pages/dashboard.py — لوحة التحكم (رفع + تحليل + مؤشرات + بطاقات أقسام).
+"""ui/pages/dashboard.py — لوحة التحكم (رفع + تحليل + مؤشرات + بطاقات أقسام + إحصائيات جديدة).
 
 غلاف رفيع: المنطق في الخدمات، والتحليل عبر رد نداء محقون (``on_analyze``).
 دوال الحالة/المؤشرات/الملخّص خالصة وقابلة للاختبار بلا Streamlit.
@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 
 import pandas as pd
 
-from conf.constants import SECTION_LABELS
+from conf.constants import COLORS, SECTION_LABELS
 from ui.state_manager import AppState
 
 
@@ -91,6 +91,131 @@ def top_urgent_products(
         }
         for _, r in tmp.iterrows()
     ]
+
+
+def top_threats(
+    sections: Optional[dict], n: int = 5,
+) -> list[dict[str, Any]]:
+    """أهم ``n`` تهديد: من «🔴 سعر أعلى» (سعرنا أعلى من المنافس) مرتّبة تنازلياً
+    بأكبر فجوة (سعرنا − المنافس) = أكبر خطر خسارة مبيعات.
+    """
+    from conf.constants import (
+        COL_COMP_PRICE, COL_COMP_STORE, COL_OUR_NAME, COL_OUR_PRICE,
+    )
+
+    if not sections:
+        return []
+    df = sections.get("price_raise")
+    if df is None or getattr(df, "empty", True):
+        return []
+    if COL_OUR_PRICE not in df.columns or COL_COMP_PRICE not in df.columns:
+        return []
+    tmp = df.copy()
+    our = pd.to_numeric(tmp[COL_OUR_PRICE], errors="coerce").fillna(0.0)
+    comp = pd.to_numeric(tmp[COL_COMP_PRICE], errors="coerce").fillna(0.0)
+    tmp["_gap"] = (our - comp).clip(lower=0.0)
+    tmp = tmp[(comp > 0) & (tmp["_gap"] > 0)]
+    tmp = tmp.sort_values("_gap", ascending=False).head(max(n, 0))
+
+    def _f(v: Any) -> float:
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return [
+        {
+            "name": str(r.get(COL_OUR_NAME, "") or "—"),
+            "our_price": _f(r.get(COL_OUR_PRICE, 0)),
+            "comp_price": _f(r.get(COL_COMP_PRICE, 0)),
+            "store": str(r.get(COL_COMP_STORE, "") or ""),
+            "gap": _f(r.get("_gap", 0)),
+        }
+        for _, r in tmp.iterrows()
+    ]
+
+
+def competitor_summary(sections: Optional[dict]) -> list[dict[str, Any]]:
+    """ملخّص لكل منافس: عدد المنتجات المتاحة والسعر المتوسط."""
+    from conf.constants import COL_COMP_STORE, COL_COMP_PRICE
+
+    if not sections:
+        return []
+    rows = []
+    for sec_name in ("price_raise", "price_lower", "approved"):
+        df = sections.get(sec_name)
+        if df is None or getattr(df, "empty", True):
+            continue
+        if COL_COMP_STORE not in df.columns or COL_COMP_PRICE not in df.columns:
+            continue
+        prices = pd.to_numeric(df[COL_COMP_PRICE], errors="coerce")
+        for store, grp in df.groupby(COL_COMP_STORE):
+            prices_valid = pd.to_numeric(grp[COL_COMP_PRICE], errors="coerce").dropna()
+            rows.append({
+                "store": str(store),
+                "count": len(grp),
+                "avg_price": round(float(prices_valid.mean()), 0) if not prices_valid.empty else 0,
+                "min_price": round(float(prices_valid.min()), 0) if not prices_valid.empty else 0,
+                "max_price": round(float(prices_valid.max()), 0) if not prices_valid.empty else 0,
+            })
+    if not rows:
+        return []
+    # تجميع وإزالة التكرار (نفس المتجر قد يظهر في أكثر من قسم)
+    summary = {}
+    for r in rows:
+        store = r["store"]
+        if store in summary:
+            summary[store]["count"] += r["count"]
+            summary[store]["avg_price"] = round(
+                (summary[store]["avg_price"] + r["avg_price"]) / 2, 0
+            )
+            summary[store]["min_price"] = min(summary[store]["min_price"], r["min_price"])
+            summary[store]["max_price"] = max(summary[store]["max_price"], r["max_price"])
+        else:
+            summary[store] = dict(r)
+    return sorted(summary.values(), key=lambda x: x["count"], reverse=True)
+
+
+def price_stats_summary(sections: Optional[dict]) -> dict[str, Any]:
+    """إحصائيات سعرية موجزة: متوسط الفروق، عدد المنتجات، إلخ."""
+    from conf.constants import COL_COMP_PRICE, COL_OUR_PRICE, COL_DIFF
+
+    total_products = 0
+    total_gap = 0.0
+    raise_count = 0
+    lower_count = 0
+    raise_gap = 0.0
+    lower_gap = 0.0
+
+    for sec_name in ("price_raise", "price_lower", "approved"):
+        df = sections.get(sec_name) if sections else None
+        if df is None or getattr(df, "empty", True):
+            continue
+        total_products += len(df)
+        if COL_DIFF in df.columns:
+            diffs = pd.to_numeric(df[COL_DIFF], errors="coerce").dropna()
+            total_gap += float(diffs.abs().sum())
+        if sec_name == "price_raise" and COL_OUR_PRICE in df.columns and COL_COMP_PRICE in df.columns:
+            our = pd.to_numeric(df[COL_OUR_PRICE], errors="coerce").fillna(0)
+            comp = pd.to_numeric(df[COL_COMP_PRICE], errors="coerce").fillna(0)
+            gap = (our - comp).clip(lower=0)
+            raise_count = len(df[gap > 0])
+            raise_gap = float(gap.sum())
+        if sec_name == "price_lower" and COL_OUR_PRICE in df.columns and COL_COMP_PRICE in df.columns:
+            our = pd.to_numeric(df[COL_OUR_PRICE], errors="coerce").fillna(0)
+            comp = pd.to_numeric(df[COL_COMP_PRICE], errors="coerce").fillna(0)
+            gap = (comp - our).clip(lower=0)
+            lower_count = len(df[gap > 0])
+            lower_gap = float(gap.sum())
+
+    return {
+        "total_products": total_products,
+        "raise_count": raise_count,
+        "raise_gap": raise_gap,
+        "lower_count": lower_count,
+        "lower_gap": lower_gap,
+        "avg_gap": round(total_gap / max(total_products, 1), 0),
+    }
 
 
 def last_analysis_summary(result: Any) -> Optional[tuple[str, int]]:
@@ -243,9 +368,9 @@ def _render_quality_report(state: AppState) -> None:
 
     # ── البطاقة الرئيسية ─────────────────────────────────────
     card_html = (
-        f'<div style="background:rgba(22,22,26,.9);border:1px solid #1F2937;'
-        f'border-radius:12px;padding:20px 24px;margin:10px 0 14px;'
-        f'direction:rtl;font-family:Tajawal,sans-serif">'
+        f'<div style="background:linear-gradient(180deg,rgba(22,22,26,.95),rgba(15,15,18,.95));'
+        f'border:1px solid #1F2937;border-radius:14px;padding:20px 24px;margin:10px 0 14px;'
+        f'direction:rtl;font-family:Tajawal,sans-serif;box-shadow:0 4px 20px rgba(0,0,0,.2)">'
         # ── الصف العلوي: شارة التصنيف + العنوان ──
         f'<div style="display:flex;align-items:center;gap:16px;margin-bottom:16px">'
         f'<div style="min-width:64px;height:64px;border-radius:14px;'
@@ -310,7 +435,8 @@ def _render_upload(state: AppState, on_analyze: Optional[Callable[..., Any]]) ->
 
     uploaded = st.file_uploader("📤 ارفع كتالوجنا (CSV/Excel)", type=["csv", "xlsx"])
     can_run = uploaded is not None and on_analyze is not None
-    if st.button("🚀 ابدأ التحليل", disabled=not can_run or state.is_analysis_running):
+    if st.button("🚀 ابدأ التحليل", disabled=not can_run or state.is_analysis_running,
+                 type="primary", use_container_width=True):
         with st.status("⏳ جاري التحليل الكامل…", expanded=True) as status:
             bar = st.progress(0, text="بدء التحليل…")
             bar.progress(30, text="كشف المفقودات ومطابقة المنافسين…")
@@ -363,17 +489,51 @@ def _render_banner(state: AppState) -> None:
         (st.success if ok else st.error)(text)
 
 
+def _render_quick_stats(state: AppState) -> None:
+    """إحصائيات سريعة: إجمالي المنتجات، فرص الربح، التهديدات، المفقودات."""
+    import streamlit as st
+
+    stats = price_stats_summary(state.sections)
+    if stats["total_products"] == 0:
+        return
+
+    accent = "#818CF8"
+    cards = ""
+    items = [
+        ("📦 إجمالي المنتجات", stats["total_products"], "#818CF8"),
+        ("🔴 منتجات بسعر أعلى", stats["raise_count"], "#EF4444"),
+        ("🟢 منتجات بسعر أقل", stats["lower_count"], "#10B981"),
+        ("💰 متوسط الفرق", f"{stats['avg_gap']:,.0f} ر.س", "#F59E0B"),
+    ]
+    for label, value, color in items:
+        val_str = f"{value:,}" if isinstance(value, int) else str(value)
+        cards += (
+            f'<div style="flex:1;min-width:130px;background:linear-gradient(180deg,{color}08,rgba(22,22,26,.9));'
+            f'border:1px solid #1F2937;border-top:3px solid {color};'
+            f'border-radius:12px;padding:12px 14px;text-align:center;'
+            f'transition:transform .2s,box-shadow .2s">'
+            f'<div style="font-size:.74rem;color:#94A3B8;margin-bottom:4px">{label}</div>'
+            f'<div style="font-size:1.6rem;font-weight:900;color:#E2E8F0;line-height:1.1">'
+            f'{val_str}</div>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div style="display:flex;gap:10px;flex-wrap:wrap;direction:rtl;'
+        f'font-family:Tajawal,sans-serif;margin:6px 0 14px">{cards}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _render_kpis(state: AppState) -> None:
     """بطاقات مؤشرات الأقسام الملوّنة (HTML مدمج متناسق مع هوية التطبيق)."""
     import streamlit as st
 
-    from conf.constants import COLORS
     from core.enums import SectionType
 
     breakdown = kpi_breakdown(state.analysis_results)
     if not breakdown:
         return
-    st.subheader("توزيع الأقسام")
+    st.subheader("📊 توزيع الأقسام")
     # بناء بطاقات مصغرة ملوّنة لكل قسم
     _sec_colors = {
         SectionType.PRICE_RAISE: COLORS["raise"],
@@ -391,26 +551,29 @@ def _render_kpis(state: AppState) -> None:
             None,
         )
         color = _sec_colors.get(sec_key, "#818CF8") if sec_key else "#818CF8"
+        # تدرج لوني خفيف للبطاقة
+        bg_color = f"{color}08"
         cards_html += (
-            f'<div style="flex:1;min-width:120px;background:rgba(22,22,26,.9);'
+            f'<div style="flex:1;min-width:130px;background:linear-gradient(180deg,{bg_color},rgba(22,22,26,.9));'
             f'border:1px solid #1F2937;border-top:3px solid {color};'
-            f'border-radius:10px;padding:10px 12px;text-align:center">'
-            f'<div style="font-size:.72rem;color:#94A3B8;margin-bottom:3px">{label}</div>'
-            f'<div style="font-size:1.6rem;font-weight:900;color:#E2E8F0;line-height:1.1">'
+            f'border-radius:12px;padding:12px 14px;text-align:center;'
+            f'transition:transform .2s,box-shadow .2s" class="mhw-kpi-card">'
+            f'<div style="font-size:.74rem;color:#94A3B8;margin-bottom:4px">{label}</div>'
+            f'<div style="font-size:1.8rem;font-weight:900;color:#E2E8F0;line-height:1.1">'
             f'{count:,}</div>'
-            f'<div style="font-size:.68rem;color:{color};font-weight:700;margin-top:2px">'
+            f'<div style="font-size:.7rem;color:{color};font-weight:700;margin-top:4px">'
             f'{pct:.1f}%</div>'
             f'</div>'
         )
     st.markdown(
-        f'<div style="display:flex;gap:8px;flex-wrap:wrap;direction:rtl;'
-        f'font-family:Tajawal,sans-serif;margin:4px 0 10px">{cards_html}</div>',
+        f'<div style="display:flex;gap:10px;flex-wrap:wrap;direction:rtl;'
+        f'font-family:Tajawal,sans-serif;margin:6px 0 12px">{cards_html}</div>',
         unsafe_allow_html=True,
     )
 
 
 def _render_urgent(state: AppState) -> None:
-    """أهم 5 منتجات تحتاج إجراءً عاجلاً (أكبر فرق سعري في «🔴 سعر أعلى»)."""
+    """أهم 5 منتجات تحتاج إجراءً عاجلاً (أكبر فرق سعري في «🟢 سعر أقل»)."""
     import streamlit as st
 
     sections = state.sections if isinstance(state.sections, dict) else {}
@@ -422,28 +585,175 @@ def _render_urgent(state: AppState) -> None:
     for r in rows:
         gap = r["gap"]
         cards += (
-            f'<div style="display:flex;align-items:center;gap:12px;'
-            f'background:rgba(22,22,26,.9);border:1px solid #1F2937;'
-            f'border-right:3px solid #10B981;border-radius:10px;'
-            f'padding:9px 13px;margin:6px 0;direction:rtl">'
+            f'<div style="display:flex;align-items:center;gap:14px;'
+            f'background:linear-gradient(180deg,rgba(16,185,129,.06),rgba(22,22,26,.9));'
+            f'border:1px solid #1F2937;border-right:3px solid #10B981;border-radius:12px;'
+            f'padding:10px 14px;margin:8px 0;direction:rtl;'
+            f'transition:transform .15s,box-shadow .15s" class="mhw-urgent-card">'
             f'<div style="flex:1;min-width:0">'
-            f'<div style="font-size:.95rem;font-weight:700;color:#E2E8F0;'
+            f'<div style="font-size:1rem;font-weight:700;color:#E2E8F0;'
             f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
             f'{_h(r["name"])}</div>'
-            f'<div style="font-size:.72rem;color:#94A3B8">'
+            f'<div style="font-size:.76rem;color:#94A3B8;margin-top:2px">'
             f'سعرنا {r["our_price"]:,.0f} · المنافس {r["comp_price"]:,.0f}'
             f'{" · 🏬 " + _h(r["store"]) if r["store"] else ""}</div>'
             f'</div>'
-            f'<div style="text-align:center;min-width:104px;flex-shrink:0">'
-            f'<div style="font-size:1.35rem;font-weight:900;color:#10B981;'
-            f'line-height:1">+{gap:,.0f}<small style="font-size:.55rem;'
+            f'<div style="text-align:center;min-width:110px;flex-shrink:0">'
+            f'<div style="font-size:1.5rem;font-weight:900;color:#10B981;'
+            f'line-height:1">+{gap:,.0f}<small style="font-size:.58rem;'
             f'color:#94A3B8"> ر.س فرصة رفع</small></div></div>'
             f'</div>'
         )
     st.markdown(
-        f'<div style="font-family:Tajawal,sans-serif;margin:2px 0 12px">{cards}</div>',
+        f'<div style="font-family:Tajawal,sans-serif;margin:4px 0 14px">{cards}</div>',
         unsafe_allow_html=True,
     )
+
+
+def _render_threats(state: AppState) -> None:
+    """أهم 5 تهديدات (منتجات بسعر أعلى من المنافس)."""
+    import streamlit as st
+
+    sections = state.sections if isinstance(state.sections, dict) else {}
+    rows = top_threats(sections, n=5)
+    if not rows:
+        return
+    st.subheader("⚠️ أكبر التهديدات — منتجاتك أغلى من المنافس")
+    cards = ""
+    for r in rows:
+        gap = r["gap"]
+        cards += (
+            f'<div style="display:flex;align-items:center;gap:14px;'
+            f'background:linear-gradient(180deg,rgba(239,68,68,.06),rgba(22,22,26,.9));'
+            f'border:1px solid #1F2937;border-right:3px solid #EF4444;border-radius:12px;'
+            f'padding:10px 14px;margin:8px 0;direction:rtl;'
+            f'transition:transform .15s,box-shadow .15s" class="mhw-threat-card">'
+            f'<div style="flex:1;min-width:0">'
+            f'<div style="font-size:1rem;font-weight:700;color:#E2E8F0;'
+            f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+            f'{_h(r["name"])}</div>'
+            f'<div style="font-size:.76rem;color:#94A3B8;margin-top:2px">'
+            f'سعرنا {r["our_price"]:,.0f} · المنافس {r["comp_price"]:,.0f}'
+            f'{" · 🏬 " + _h(r["store"]) if r["store"] else ""}</div>'
+            f'</div>'
+            f'<div style="text-align:center;min-width:110px;flex-shrink:0">'
+            f'<div style="font-size:1.5rem;font-weight:900;color:#EF4444;'
+            f'line-height:1">−{gap:,.0f}<small style="font-size:.58rem;'
+            f'color:#94A3B8"> ر.س فرق</small></div></div>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div style="font-family:Tajawal,sans-serif;margin:4px 0 14px">{cards}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_competitors(state: AppState) -> None:
+    """ملخّص المنافسين: عدد المنتجات لكل متجر."""
+    import streamlit as st
+
+    sections = state.sections if isinstance(state.sections, dict) else {}
+    comps = competitor_summary(sections)
+    if not comps:
+        return
+
+    st.subheader("🏪 نظرة على المنافسين")
+    cards = ""
+    for c in comps[:6]:
+        cards += (
+            f'<div style="flex:1;min-width:160px;background:linear-gradient(180deg,rgba(30,41,59,.9),rgba(15,23,42,.95));'
+            f'border:1px solid #334155;border-radius:12px;padding:12px 14px;'
+            f'direction:rtl;font-family:Tajawal,sans-serif;'
+            f'transition:transform .15s,box-shadow .15s">'
+            f'<div style="font-size:.9rem;font-weight:700;color:#E2E8F0;margin-bottom:6px">'
+            f'🏪 {_h(c["store"])}</div>'
+            f'<div style="display:flex;justify-content:space-between;align-items:center">'
+            f'<span style="font-size:.72rem;color:#94A3B8">📦 {c["count"]:,} منتج</span>'
+            f'<span style="font-size:.72rem;color:#818CF8">Ø {c["avg_price"]:,.0f} ر.س</span>'
+            f'</div>'
+            f'<div style="font-size:.68rem;color:#64748B;margin-top:4px">'
+            f'{c["min_price"]:,.0f} — {c["max_price"]:,.0f} ر.س</div>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div style="display:flex;gap:10px;flex-wrap:wrap;direction:rtl;'
+        f'margin:6px 0 14px">{cards}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_recent_activity(state: AppState) -> None:
+    """آخر 5 إجراءات من سجلّ المعالجة."""
+    import streamlit as st
+
+    entries = state.processed_log[:5]
+    if not entries:
+        return
+
+    st.subheader("🕐 آخر النشاطات")
+    rows = ""
+    _kind_color = {"price": "#10B981", "missing": "#0EA5E9", "hidden": "#9CA3AF"}
+    _kind_icon = {"price": "💰", "missing": "⚡", "hidden": "🚫"}
+    for e in entries:
+        kind = e.get("kind", "")
+        color = _kind_color.get(kind, "#818CF8")
+        icon = _kind_icon.get(kind, "✅")
+        name = _h(e.get("name") or e.get("key") or "—")
+        action = _h(e.get("action", ""))
+        ts = _h(e.get("ts", ""))
+        rows += (
+            f'<div style="display:flex;align-items:center;gap:10px;'
+            f'background:rgba(22,22,26,.7);border:1px solid #1F2937;'
+            f'border-right:3px solid {color};border-radius:10px;'
+            f'padding:8px 12px;margin:6px 0;direction:rtl;'
+            f'font-family:Tajawal,sans-serif">'
+            f'<span style="font-size:1.2rem">{icon}</span>'
+            f'<div style="flex:1;min-width:0">'
+            f'<div style="font-size:.88rem;font-weight:700;color:#E2E8F0">'
+            f'{name}</div>'
+            f'<div style="font-size:.72rem;color:#94A3B8">{action}</div>'
+            f'</div>'
+            f'<span style="font-size:.68rem;color:#64748B;white-space:nowrap">{ts}</span>'
+            f'</div>'
+        )
+    st.markdown(
+        f'<div style="font-family:Tajawal,sans-serif;margin:4px 0 14px">{rows}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_quick_actions(state: AppState) -> None:
+    """أزرار اختصار سريعة للأقسام الرئيسية."""
+    import streamlit as st
+
+    sections = state.sections if isinstance(state.sections, dict) else {}
+    has_data = bool(sections)
+
+    if not has_data and state.analysis_results is None:
+        return
+
+    st.subheader("⚡ إجراءات سريعة")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    with c1:
+        if st.button("🔴 سعر أعلى", use_container_width=True, key="qa_raise"):
+            st.session_state["nav_page"] = "🔴 سعر أعلى"
+            st.rerun()
+    with c2:
+        if st.button("🟢 سعر أقل", use_container_width=True, key="qa_lower"):
+            st.session_state["nav_page"] = "🟢 سعر أقل"
+            st.rerun()
+    with c3:
+        if st.button("🔍 مفقودات", use_container_width=True, key="qa_missing"):
+            st.session_state["nav_page"] = "🔍 منتجات مفقودة"
+            st.rerun()
+    with c4:
+        if st.button("⚠️ مراجعة", use_container_width=True, key="qa_review"):
+            st.session_state["nav_page"] = "⚠️ تحت المراجعة"
+            st.rerun()
+    with c5:
+        if st.button("✅ معالَجة", use_container_width=True, key="qa_processed"):
+            st.session_state["nav_page"] = "✅ تمت المعالجة"
+            st.rerun()
 
 
 def render(state: AppState, *, on_analyze: Optional[Callable[..., Any]] = None) -> None:
@@ -455,5 +765,10 @@ def render(state: AppState, *, on_analyze: Optional[Callable[..., Any]] = None) 
     _render_quality_report(state)
     _render_summary(state)
     _render_banner(state)
+    _render_quick_actions(state)
+    _render_quick_stats(state)
     _render_kpis(state)
     _render_urgent(state)
+    _render_threats(state)
+    _render_competitors(state)
+    _render_recent_activity(state)

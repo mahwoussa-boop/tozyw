@@ -62,7 +62,7 @@ def _set_page(page_key: str, value: int) -> None:
 
 
 def render_pagination(view: PageView, key: str) -> None:
-    """يعرض أزرار التنقّل عبر on_click — يحدّث ``{key}_page`` في الحالة بلا لَبس زمني."""
+    """يعرض أزرار التنقّل عبر on_click + قفز سريع للصفحة."""
     import streamlit as st
 
     page_key = f"{key}_page"
@@ -71,4 +71,16 @@ def render_pagination(view: PageView, key: str) -> None:
                 on_click=_set_page, args=(page_key, view.page - 1))
     right.button("التالي ▶", key=f"{key}_next", disabled=view.page >= view.total_pages,
                  on_click=_set_page, args=(page_key, view.page + 1))
-    mid.caption(f"{view.caption} · صفحة {view.page}/{view.total_pages}")
+    
+    # ── قفز سريع للصفحة ──
+    with mid:
+        c1, c2 = st.columns([1, 1])
+        c1.caption(f"{view.caption} · صفحة {view.page}/{view.total_pages}")
+        if view.total_pages > 1:
+            jump_page = c2.number_input(
+                "", min_value=1, max_value=view.total_pages, value=view.page,
+                key=f"{key}_jump", label_visibility="collapsed",
+            )
+            if jump_page != view.page:
+                if c2.button("⏩ اذهب", key=f"{key}_go", use_container_width=True):
+                    _set_page(page_key, int(jump_page))

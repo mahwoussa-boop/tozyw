@@ -473,7 +473,7 @@ def _render_interactive_card(
     import streamlit as st
 
     # ── صف 1: Checkbox + البطاقة البصرية (عرض كامل) ──
-    col_check, col_card = st.columns([0.4, 9.6])
+    col_check, col_card = st.columns([0.5, 9.5])
 
     with col_check:
         st.write("")  # محاذاة رأسية
@@ -492,7 +492,7 @@ def _render_interactive_card(
         if _badge:
             st.caption(_badge)
 
-    # ── صف 2: أدوات التحكم أسفل البطاقة ──
+    # ── صف 2: أدوات التحكم أسفل البطاقة (تخطيط محسّن) ──
     comp_price = 0.0
     try:
         comp_price = float(
@@ -502,7 +502,7 @@ def _render_interactive_card(
         pass
     suggested = max(comp_price - 1, 0) if comp_price > 0 else 0
 
-    c_price, c_send, c_verify, c_hide = st.columns([2, 3, 2, 1.5])
+    c_price, c_send, c_verify, c_hide = st.columns([2.5, 3.5, 2.5, 1.5])
 
     with c_price:
         st.number_input(
@@ -519,11 +519,10 @@ def _render_interactive_card(
         processed = bool(key) and key in state.processed_missing_urls
 
         if processed:
-            st.button("✅ تم الإرسال", key=f"qs_{idx}", disabled=True,
-                       use_container_width=True)
+            st.success("✅ تم الإرسال")
         else:
             if st.button("🚀 تجهيز وإرسال Make", key=f"qs_{idx}",
-                         use_container_width=True):
+                         type="primary", use_container_width=True):
                 _enrich_and_send_single(row, idx, state, export_service)
             # ظهر فقط بعد احتجاز بوابة التكرار: إرسال متعمّد رغم التشابه.
             if st.session_state.get(f"_miss_held_{idx}") and st.button(
@@ -536,7 +535,7 @@ def _render_interactive_card(
         render_ai_verify(row, ai_service, key=f"missing_{idx}")
 
     with c_hide:
-        if st.button("❌", key=f"miss_hide_{idx}", use_container_width=True,
+        if st.button("❌ تجاهل", key=f"miss_hide_{idx}", use_container_width=True,
                       help="تجاهل / إخفاء هذا المنتج"):
             name = str(
                 row.get(COL_COMP_NAME, "") if hasattr(row, "get") else "",
@@ -844,3 +843,5 @@ def render(
             state.log_action(key=name, name=name, action="تجاهل/إخفاء",
                              detail="أُزيل من المفقودات", kind="hidden")
         state.persist_results()
+        import streamlit as st
+        st.rerun()

@@ -163,7 +163,7 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
         # ── بوابة منع التكرار بالبصمة (catalog ← sent) قبل الإرسال ──
         try:
             from utils.missing_queue_manager import screen_for_duplicates
-            _state = st.session_state.get("app_state")
+            _state = st.session_state.get("_app_state_v2")
             _cat = getattr(_state, "our_catalog", None) if _state else None
             _screen = screen_for_duplicates(products, _cat)
             products = _screen.kept
@@ -201,7 +201,7 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
 
         # ── تعليم المنتجات كمُعالَجة (الإصلاح الحاسم) ──
         from conf.constants import COL_COMP_LINK, COL_COMP_NAME, COL_OUR_NAME, COL_OUR_ID
-        state = st.session_state.get("app_state")
+        state = st.session_state.get("_app_state_v2")
         if state:
             for _, row in df.iterrows():
                 try:
@@ -258,29 +258,33 @@ def render_action_bar(
     has_section = n_section > 0
 
     @st.fragment
-    def _bar() -> None:
+    def _bar() -> BulkAction:
         page = page_keys(view_df, key_col)
         sel = st.checkbox(f"تحديد كل الصفحة ({len(page)})", key=f"{key}_all")
+        
+        # ── تخطيط محسّن: أزرار أكبر وأوضح ──
         c_del, c_xlsx, c_csv = st.columns(3)
-        if c_del.button("🗑️ حذف ناعم", key=f"{key}_del", disabled=not sel):
+        if c_del.button("🗑️ حذف ناعم", key=f"{key}_del", disabled=not sel,
+                         use_container_width=True):
             st.session_state[f"{key}_result"] = BulkAction(ActionType.HIDE, page)
         if c_xlsx.button(f"📊 Excel ({n_section})", key=f"{key}_xlsxbtn",
-                         disabled=not has_section):
+                         disabled=not has_section, use_container_width=True):
             _prepare_download(st, section, key, "xlsx")
         if c_csv.button(f"📄 CSV ({n_section})", key=f"{key}_csvbtn",
-                        disabled=not has_section):
+                        disabled=not has_section, use_container_width=True):
             _prepare_download(st, section, key, "csv")
         ready = st.session_state.get(f"{key}_dl")
         if ready:
             fname, data, mime = ready
             st.download_button("📥 تنزيل الملف الجاهز", data, fname, mime=mime,
-                               key=f"{key}_dl_btn", width="stretch")
+                               key=f"{key}_dl_btn", use_container_width=True)
 
         # ── فحص الماركات قبل الإرسال (للمفقودات فقط) ──
         brands_ok = True
         if key == "missing" and has_section:
             brands_ok = _render_brand_check(st, section, key)
 
+        # ── إرسال Make: تأكيد + زر بارز ──
         confirm = st.checkbox(
             f"تأكيد إرسال القسم لـ Make ({n_section})",
             key=f"{key}_confirm", disabled=not (has_section and brands_ok),
@@ -288,11 +292,12 @@ def render_action_bar(
         )
         if st.button("📤 إرسال القسم لـ Make.com", key=f"{key}_make",
                      disabled=not (has_section and confirm and brands_ok),
-                     width="stretch"):
+                     type="primary", use_container_width=True):
             _send_section_to_make(st, section, key)
+        
+        return _read_result(key)
 
-    _bar()
-    return _read_result(key)
+    return _bar()
 
 
 _brand_check_cache: Any = None  # كاش كسول (هويّة ثابتة عبر التشغيلات)

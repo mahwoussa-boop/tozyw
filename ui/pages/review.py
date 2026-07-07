@@ -153,9 +153,10 @@ def _render_review_actions(
     name = str(_safe_get(row, COL_OUR_NAME, _safe_get(row, COL_COMP_NAME, "—")))
     key_base = f"rv_{row_idx}"
 
+    # ── تخطيط محسّن: أزرار أكبر وأوضح ──
     col_confirm, col_reject, col_ai, col_exclude = st.columns([3, 3, 3, 2])
 
-    # ── 1. تأكيد التطابق ──
+    # ── 1. تأكيد التطابق (بارز) ──
     with col_confirm:
         target = decide_target_section(row)
         label = f"✅ تأكيد → {_TARGET_LABELS.get(target, 'موافق')}"
@@ -184,7 +185,7 @@ def _render_review_actions(
 
     # ── 4. تجاهل / استبعاد ──
     with col_exclude:
-        if st.button("🗑️", key=f"exc_{key_base}",
+        if st.button("🗑️ تجاهل", key=f"exc_{key_base}",
                      use_container_width=True, help="تجاهل هذا المنتج"):
             state.hide(name)
             state.log_action(

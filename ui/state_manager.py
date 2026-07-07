@@ -8,8 +8,9 @@
 """
 from __future__ import annotations
 
+import io
+import json
 import os
-import pickle
 from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
@@ -18,8 +19,61 @@ import pandas as pd
 from conf.constants import DATA_DIR
 
 _STATE_KEY = "_app_state_v2"
-# لقطة قرصية دائمة لنتائج التحليل الثقيلة (تنجو من إعادة تشغيل الخادم/الجلسة).
-_SNAPSHOT_PATH = DATA_DIR / "ui_session.pkl"
+_SNAPSHOT_PATH = DATA_DIR / "ui_session.json"
+
+
+def _serialize_snapshot(snapshot: dict) -> dict:
+    """Convert snapshot to JSON-serializable dict."""
+    result = {}
+    for key, value in snapshot.items():
+        if isinstance(value, pd.DataFrame):
+            result[key] = {"__type__": "DataFrame", "data": value.to_json(orient="split")}
+        elif isinstance(value, dict):
+            result[key] = {}
+            for k, v in value.items():
+                if isinstance(v, pd.DataFrame):
+                    result[key][k] = {"__type__": "DataFrame", "data": v.to_json(orient="split")}
+                else:
+                    result[key][k] = v
+        elif isinstance(value, set):
+            result[key] = {"__type__": "set", "data": list(value)}
+        elif hasattr(value, "model_dump"):
+            result[key] = {"__type__": "pydantic", "class": value.__class__.__name__, "data": value.model_dump()}
+        else:
+            result[key] = value
+    return result
+
+
+def _deserialize_snapshot(data: dict) -> dict:
+    """Convert JSON-serialized dict back to original types."""
+    result = {}
+    for key, value in data.items():
+        if isinstance(value, dict):
+            type_tag = value.get("__type__")
+            if type_tag == "DataFrame":
+                result[key] = pd.read_json(io.StringIO(value["data"]), orient="split")
+            elif type_tag == "set":
+                result[key] = set(value["data"])
+            elif type_tag == "pydantic":
+                class_name = value["class"]
+                raw_data = value["data"]
+                if class_name == "AnalysisResult":
+                    from core.models import AnalysisResult
+                    result[key] = AnalysisResult.model_validate(raw_data)
+                else:
+                    result[key] = raw_data
+            else:
+                result[key] = {}
+                for k, v in value.items():
+                    if isinstance(v, dict) and v.get("__type__") == "DataFrame":
+                        result[key][k] = pd.read_json(io.StringIO(v["data"]), orient="split")
+                    else:
+                        result[key][k] = v
+        elif isinstance(value, list):
+            result[key] = list(value)
+        else:
+            result[key] = value
+    return result
 
 # رموز روابط غير صالحة: لا تُعدّ «رابط منتج مُعالَج». str(NaN)=="nan" لرابط مفقود،
 # ولو دخلت المجموعة لطابقت كل صفّ بلا رابط فأخفت كل المفقودات.
@@ -194,8 +248,8 @@ class AppState:
         tmp = f"{_SNAPSHOT_PATH}.tmp"
         try:
             os.makedirs(os.path.dirname(_SNAPSHOT_PATH), exist_ok=True)
-            with open(tmp, "wb") as handle:
-                pickle.dump(snapshot, handle, protocol=pickle.HIGHEST_PROTOCOL)
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(_serialize_snapshot(snapshot), handle, ensure_ascii=False)
             os.replace(tmp, _SNAPSHOT_PATH)
             return True
         except Exception:
@@ -206,8 +260,8 @@ class AppState:
         if self.sections or not os.path.exists(_SNAPSHOT_PATH):
             return False
         try:
-            with open(_SNAPSHOT_PATH, "rb") as handle:
-                snap = pickle.load(handle)
+            with open(_SNAPSHOT_PATH, "r", encoding="utf-8") as handle:
+                snap = _deserialize_snapshot(json.load(handle))
         except Exception:
             return False
         if not isinstance(snap, dict) or not snap.get("sections"):

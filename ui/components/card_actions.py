@@ -116,7 +116,7 @@ def render_quick_send(
     can_send = enriched and brand_ok
     if not st.button(label, key=f"qs_{key}", disabled=processed or not can_send,
                      help="" if can_send else "يجب إضافة الماركة أو تشغيل الكشط أولاً",
-                     width="stretch"):
+                     use_container_width=True):
         return
     webhook = os.environ.get("WEBHOOK_NEW_PRODUCTS", "")
     if not webhook:
@@ -155,7 +155,7 @@ def render_ai_verify(row: Any, ai_service: Optional[Any], *, key: str) -> None:
     import streamlit as st
 
     if not st.button("🤖 تحقّق AI", key=f"av_{key}", disabled=ai_service is None,
-                     width="stretch"):
+                     use_container_width=True):
         return
     name = str(_g(row, COL_COMP_NAME))
     prompt = (

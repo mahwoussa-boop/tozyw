@@ -165,22 +165,32 @@ def render_price_action(
     processed = state.is_price_processed(card.our_sku)
     ignored = state.is_hidden(card.our_name)
 
-    # تخطيط: [سعر مستهدف] [تجاهل صغير] [Make بارز]
-    col_price, col_ignore, col_send = st.columns([3, 1, 3])
+    # ── إشارة حالة واضحة ──
+    if processed:
+        st.success("✅ تم تحديث السعر — المنتج في «تمت المعالجة»", icon="✅")
+        return
+    if ignored:
+        st.warning("🚫 تم تجاهل هذا المنتج", icon="🚫")
+        return
+
+    # ── تخطيط محسّن: [سعر مستهدف] [تجاهل صغير] [Make بارز] ──
+    col_price, col_ignore, col_send = st.columns([3.5, 1, 3.5])
     target = col_price.number_input(
         "🎯 السعر المستهدف (ر.س)", value=suggested_price(card, section_value),
         min_value=0.0, step=1.0, key=f"tp_{key}",
+        help="السعر الجديد المقترح للمنتج",
     )
     # زر تجاهل (رمادي، صغير)
     if col_ignore.button(
-        "🚫", key=f"ign_{key}", disabled=processed or ignored,
-        help="تجاهل هذا المنتج",
+        "🚫 تجاهل", key=f"ign_{key}",
+        help="تجاهل هذا المنتج (يُخفى من القسم)",
+        use_container_width=True,
     ):
         _ignore_product(st, row, state, card, section_value)
     # زر Make (بارز، كامل العرض)
-    label = "✅ مُحدّث" if processed else ("🚫 مُتجاهَل" if ignored else "🚀 تحديث السعر (Make)")
-    if col_send.button(label, key=f"upd_{key}", disabled=processed or ignored,
-                       width="stretch"):
+    label = "🚀 تحديث السعر (Make)"
+    if col_send.button(label, key=f"upd_{key}", type="primary",
+                       use_container_width=True):
         _send_update(st, row, section_value, float(target), state, card)
 
     # ── إدارة المخزون: تحديث الكمية / تصفير (0 ⇒ «نفذ لدينا») — اختياري، لا يمسّ السعر ──
@@ -195,6 +205,6 @@ def render_price_action(
         )
         if st.button(
             "📦 تحديث المخزون (Make)", key=f"qtybtn_{key}",
-            disabled=not confirmed, width="stretch",
+            disabled=not confirmed, use_container_width=True,
         ):
             _send_quantity_update(st, row, int(qty), card)
