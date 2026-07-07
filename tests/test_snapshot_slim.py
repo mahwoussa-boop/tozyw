@@ -4,7 +4,7 @@
 الكتالوج الحي في الذاكرة يحتفظ بالعمود؛ اللقطة على القرص بدونه؛
 ودورة حفظ/استعادة كاملة تمرّ بباقي الأعمدة سليمة.
 """
-import pickle
+import json
 
 import pandas as pd
 import pytest
@@ -15,7 +15,7 @@ from ui.state_manager import AppState
 
 @pytest.fixture()
 def snapshot_path(tmp_path, monkeypatch):
-    path = tmp_path / "ui_session.pkl"
+    path = tmp_path / "ui_session.json"
     monkeypatch.setattr(sm, "_SNAPSHOT_PATH", str(path))
     return path
 
@@ -36,11 +36,13 @@ def _state() -> AppState:
 def test_saved_snapshot_has_no_description(snapshot_path):
     state = _state()
     assert state.persist_results() is True
-    with open(snapshot_path, "rb") as f:
-        snap = pickle.load(f)
-    assert "الوصف" not in snap["our_catalog"].columns
-    assert list(snap["our_catalog"].columns) == ["المنتج", "الماركة", "سعر المنتج"]
-    assert snap["our_catalog"]["الماركة"].tolist() == ["ديور", "شانيل"]
+    with open(snapshot_path, "r", encoding="utf-8") as f:
+        snap = json.load(f)
+    our_cat_data = json.loads(snap["our_catalog"]["data"])
+    assert "الوصف" not in our_cat_data["columns"]
+    assert our_cat_data["columns"] == ["المنتج", "الماركة", "سعر المنتج"]
+    assert our_cat_data["data"][0][1] == "ديور"
+    assert our_cat_data["data"][1][1] == "شانيل"
 
 
 def test_live_catalog_untouched(snapshot_path):
@@ -65,5 +67,5 @@ def test_catalog_none_is_safe(snapshot_path):
     state = _state()
     state.our_catalog = None
     assert state.persist_results() is True
-    with open(snapshot_path, "rb") as f:
-        assert pickle.load(f)["our_catalog"] is None
+    with open(snapshot_path, "r", encoding="utf-8") as f:
+        assert json.load(f)["our_catalog"] is None

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -204,7 +204,7 @@ class TestDetectChanges:
         # نعدّل created_at للقطة الأولى لتكون قديمة
         db.execute(
             "UPDATE price_snapshots SET created_at = ? WHERE snapshot_id = ?",
-            ((datetime.utcnow() - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
+            ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
         )
 
         # لقطة ثانية: المنافس أقل من سعرنا
@@ -227,7 +227,7 @@ class TestDetectChanges:
         )
         db.execute(
             "UPDATE price_snapshots SET created_at = ? WHERE snapshot_id = ?",
-            ((datetime.utcnow() - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
+            ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
         )
         monitor.take_snapshot(
             product_name="فرصة",
@@ -248,7 +248,7 @@ class TestDetectChanges:
         )
         db.execute(
             "UPDATE price_snapshots SET created_at = ? WHERE snapshot_id = ?",
-            ((datetime.utcnow() - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
+            ((datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), snap1.snapshot_id),
         )
         # كل المنافسين خفّضوا >10%
         monitor.take_snapshot(
@@ -311,7 +311,7 @@ class TestRecentAlerts:
     def test_filters_by_severity(self, monitor, db):
         """get_recent_alerts يصفّي حسب الخطورة."""
         # ندخل تنبيهات يدوياً
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         db.execute(
             "INSERT INTO price_alerts (alert_id, product_name, alert_type, severity, message, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -356,7 +356,7 @@ class TestGenerateReport:
 class TestDataclasses:
     def test_snapshot_to_dict_roundtrip(self):
         """PriceSnapshot.to_dict ينتج قاموساً كاملاً."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         snap = PriceSnapshot(
             snapshot_id="abc123",
             product_name="منتج",

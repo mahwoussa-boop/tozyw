@@ -1,7 +1,7 @@
 """tests/test_anomaly_detector.py — اختبارات كشف الشذوذ السعري."""
 import tempfile, os, math
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 
 from infrastructure.db_manager import DatabaseManager
 from services.monitoring.anomaly_detector import (
@@ -93,7 +93,7 @@ class TestPersistence:
             anomaly_id="test123", product_name="عطر", competitor="نون",
             expected_price=100, actual_price=50, deviation_pct=-50,
             anomaly_type="sudden_drop", confidence=0.9, severity="critical",
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
         )
         engine.record_anomaly(a)
         recent = engine.get_recent(limit=10)
@@ -106,7 +106,7 @@ class TestPersistence:
                 anomaly_id=f"s{i}", product_name="p", competitor="",
                 expected_price=100, actual_price=50, deviation_pct=-50,
                 anomaly_type="outlier", confidence=0.5, severity=sev,
-                detected_at=datetime.utcnow(),
+                detected_at=datetime.now(timezone.utc),
             )
             engine.record_anomaly(a)
         critical = engine.get_by_severity("critical")

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import tempfile
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -175,7 +175,7 @@ class TestAccuracyStats:
         _seed(collector, count=2, action="approved")
 
         # إدراج سجل قديم مباشرة
-        old_date = (datetime.utcnow() - timedelta(days=60)).isoformat()
+        old_date = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
         collector._db.execute(
             """INSERT INTO feedback_records
                (record_id, decision_id, product_name, brand, section,
@@ -300,7 +300,7 @@ class TestHelpers:
 
     def test_feedback_record_to_dict_roundtrip(self) -> None:
         """FeedbackRecord.to_dict و from_dict يحافظان على البيانات."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         rec = FeedbackRecord(
             record_id="abc123def456",
             decision_id=10,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -207,7 +207,7 @@ class TestGetApplicablePatterns:
     def test_sorted_by_confidence_desc(self, env) -> None:
         """يعيد الأنماط مرتّبة بالثقة تنازلياً."""
         pm = env["pm"]
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # إدخال أنماط يدوية بثقات مختلفة
         for i, conf in enumerate([0.75, 0.95, 0.85]):
@@ -243,7 +243,7 @@ class TestGetAllPatterns:
     def test_returns_all_stored(self, env) -> None:
         """يعيد كل الأنماط المخزّنة."""
         pm = env["pm"]
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         for i in range(5):
             p = UserPattern(
@@ -266,7 +266,7 @@ class TestGetAllPatterns:
     def test_respects_limit(self, env) -> None:
         """يحترم الحد الأقصى لعدد الأنماط."""
         pm = env["pm"]
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         for i in range(10):
             p = UserPattern(
@@ -356,7 +356,7 @@ class TestDeleteAndCount:
     def test_delete_pattern_removes(self, env) -> None:
         """يحذف نمطاً من قاعدة البيانات."""
         pm = env["pm"]
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         p = UserPattern(
             pattern_id="del_test_001",
             pattern_type="brand_preference",
@@ -385,7 +385,7 @@ class TestDeleteAndCount:
         pm = env["pm"]
         assert pm.count() == 0
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         for i in range(7):
             p = UserPattern(
                 pattern_id=f"cnt_test_{i:04d}",
@@ -409,7 +409,7 @@ class TestDeleteAndCount:
 class TestUserPatternSerialization:
     def test_to_dict_from_dict_roundtrip(self) -> None:
         """UserPattern.to_dict و from_dict يحافظان على البيانات."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         original = UserPattern(
             pattern_id="rt_test_001",
             pattern_type="brand_preference",
@@ -448,8 +448,8 @@ class TestUserPatternSerialization:
             "sample_count": 10,
             "approval_rate": 0.9,
             "avg_deviation": 1.0,
-            "created_at": datetime.utcnow().isoformat(),
-            "last_seen": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "last_seen": datetime.now(timezone.utc).isoformat(),
         }
         p = UserPattern.from_dict(d)
         assert isinstance(p.condition, dict)

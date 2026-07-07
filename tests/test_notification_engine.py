@@ -1,7 +1,7 @@
 """tests/test_notification_engine.py — اختبارات محرك التنبيهات."""
 import tempfile, os, time
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from infrastructure.db_manager import DatabaseManager
 from services.workflow.notification_engine import NotificationEngine, Notification
@@ -93,7 +93,7 @@ class TestFilters:
 class TestDeleteOld:
     def test_removes_old(self, engine):
         # Insert old notification directly
-        old_date = (datetime.utcnow() - timedelta(days=60)).isoformat()
+        old_date = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
         engine._db.execute("""
             INSERT INTO notifications (notif_id, title, body, severity, category, data, created_at, read)
             VALUES (?, ?, ?, ?, ?, ?, ?, 0)

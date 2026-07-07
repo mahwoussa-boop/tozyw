@@ -27,7 +27,7 @@ from services.missing_service import save_cache
 @pytest.fixture
 def temp_pricing_cache(tmp_path, monkeypatch):
     """يوجّه كاش التسعير لملف مؤقّت (يحمي كاش التطبيق الحقيقي)."""
-    cache = tmp_path / "pricing_cache.pkl"
+    cache = tmp_path / "pricing_cache.json"
     monkeypatch.setattr(constants, "PRICING_CACHE_PATH", cache)
     return cache
 

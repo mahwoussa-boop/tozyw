@@ -7,3 +7,19 @@ from pathlib import Path
 _V2_ROOT = Path(__file__).resolve().parents[1]
 if str(_V2_ROOT) not in sys.path:
     sys.path.insert(0, str(_V2_ROOT))
+
+
+# ─── تنظيف الاتصالات المفتوحة بعد كل اختبار ───
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _close_global_db_conn():
+    """يغلق الاتصال الدائم في engines/engine.py بعد كل اختبار (ResourceWarning)."""
+    yield
+    try:
+        from engines import engine as _engine
+        if hasattr(_engine, "_close_db_conn"):
+            _engine._close_db_conn()
+    except Exception:
+        pass

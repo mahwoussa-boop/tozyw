@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from core.product_entity import (
     EventType,
@@ -362,6 +362,6 @@ class TestDerivedProperties:
 
     def test_days_since_last_update(self):
         """حساب الأيام منذ آخر تحديث."""
-        e = ProductEntity(updated_at=datetime.utcnow() - timedelta(days=3))
+        e = ProductEntity(updated_at=datetime.now(timezone.utc) - timedelta(days=3))
         assert 2.9 < e.days_since_last_update < 3.1
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+pytest.importorskip("fastapi")
 
 # ── التأكد من مسار الاستيراد ───────────────────────────────────
 _PROJECT = Path(__file__).resolve().parents[1]

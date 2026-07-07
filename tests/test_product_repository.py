@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -61,7 +61,7 @@ def _make_entity(
     updated_at: datetime | None = None,
 ) -> ProductEntity:
     """ينشئ كيان اختباري بقيم افتراضية مناسبة."""
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     return ProductEntity(
         entity_id=entity_id,
         product_id=product_id,
@@ -194,8 +194,8 @@ class TestGetStale:
 
     def test_get_stale(self, repo: ProductRepository):
         """get_stale يعيد منتجات لم تُحدَّث منذ N يوم."""
-        old_date = datetime.utcnow() - timedelta(days=10)
-        recent_date = datetime.utcnow()
+        old_date = datetime.now(timezone.utc) - timedelta(days=10)
+        recent_date = datetime.now(timezone.utc)
 
         repo.upsert(_make_entity(entity_id="old1", updated_at=old_date))
         repo.upsert(_make_entity(entity_id="recent1", updated_at=recent_date))
@@ -232,7 +232,7 @@ class TestEvents:
         """get_timeline يعيد الأحداث مرتّبة بالتوقيت تصاعدياً."""
         repo.upsert(_make_entity(entity_id="e1"))
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         events = [
             ProductEvent(
                 event_id=f"ev{i}",
