@@ -3,25 +3,33 @@
     "name": "سعيد صلاح",
     "store_url": "https://saeedsalah.com/",
     "sitemap_url": "",
-    "mahally_store_id": 216339537
+    "mahally_store_id": 216339537,
+    "total_products": 4803,
+    "last_scraped": "2026-07-06T22:19:04.985839"
   },
   {
     "name": "فانيلا",
     "store_url": "https://vanilla.sa/",
     "sitemap_url": "",
-    "mahally_store_id": 1313514692
+    "mahally_store_id": 1313514692,
+    "total_products": 6492,
+    "last_scraped": "2026-07-06T19:59:25.610661"
   },
   {
     "name": "سارا ميكب",
     "store_url": "https://sara-makeup.com/",
     "sitemap_url": "",
-    "mahally_store_id": 1951545756
+    "mahally_store_id": 1951545756,
+    "total_products": 12440,
+    "last_scraped": "2026-07-06T19:59:33.053004"
   },
   {
     "name": "خبير العطور",
     "store_url": "https://alkhabeershop.com/",
     "sitemap_url": "",
-    "mahally_store_id": null
+    "mahally_store_id": null,
+    "total_products": 11035,
+    "last_scraped": "2026-07-06T20:01:17.839629"
   },
   {
     "name": "قولدن سنت",
@@ -33,7 +41,9 @@
     "name": "لي سانتو",
     "store_url": "https://leesanto.com/",
     "sitemap_url": "",
-    "mahally_store_id": null
+    "mahally_store_id": null,
+    "total_products": 5882,
+    "last_scraped": "2026-07-06T20:01:21.757548"
   },
   {
     "name": "آزال",
@@ -45,13 +55,17 @@
     "name": "كاندي نيش",
     "store_url": "https://candyniche.com/",
     "sitemap_url": "",
-    "mahally_store_id": null
+    "mahally_store_id": null,
+    "total_products": 8907,
+    "last_scraped": "2026-07-06T20:01:27.004340"
   },
   {
     "name": "الفاخرة للنيش",
     "store_url": "https://luxuryperfumesnish.com/",
     "sitemap_url": "",
-    "mahally_store_id": 997023036
+    "mahally_store_id": 997023036,
+    "total_products": 8673,
+    "last_scraped": "2026-07-06T19:59:38.334538"
   },
   {
     "name": "حنان العطور",
@@ -63,7 +77,9 @@
     "name": "اريج امواج",
     "store_url": "https://areejamwaj.com/",
     "sitemap_url": "",
-    "mahally_store_id": null
+    "mahally_store_id": null,
+    "total_products": 3757,
+    "last_scraped": "2026-07-06T20:01:34.172523"
   },
   {
     "name": "نايس ون",
@@ -93,13 +109,17 @@
     "name": "عالم جيفنشي",
     "store_url": "https://worldgivenchy.com/",
     "sitemap_url": "",
-    "mahally_store_id": 1891860617
+    "mahally_store_id": 1891860617,
+    "total_products": 9743,
+    "last_scraped": "2026-07-06T19:59:43.311767"
   },
   {
     "name": "ساره ستور",
     "store_url": "https://sarahmakeup37.com/",
     "sitemap_url": "",
-    "mahally_store_id": null
+    "mahally_store_id": null,
+    "total_products": 5669,
+    "last_scraped": "2026-07-06T20:01:38.875903"
   },
   {
     "name": "اروماتيك كلاود",
@@ -111,109 +131,145 @@
     "name": "ميكس بيوتي",
     "store_url": "https://mahally.com/stores/1977426468/",
     "sitemap_url": "",
-    "mahally_store_id": 1977426468
+    "mahally_store_id": 1977426468,
+    "total_products": 3257,
+    "last_scraped": "2026-07-06T19:59:49.981018"
   },
   {
     "name": "افانتي للعطور",
     "store_url": "https://mahally.com/stores/1427776510/",
     "sitemap_url": "",
-    "mahally_store_id": 1427776510
+    "mahally_store_id": 1427776510,
+    "total_products": 1837,
+    "last_scraped": "2026-07-06T19:59:59.923234"
   },
   {
     "name": "بريميم مود",
     "store_url": "https://mahally.com/stores/820726526/",
     "sitemap_url": "",
-    "mahally_store_id": 820726526
+    "mahally_store_id": 820726526,
+    "total_products": 3732,
+    "last_scraped": "2026-07-06T20:00:03.318750"
   },
   {
     "name": "سولارا",
     "store_url": "https://mahally.com/stores/1700005346/",
     "sitemap_url": "",
-    "mahally_store_id": 1700005346
+    "mahally_store_id": 1700005346,
+    "total_products": 29568,
+    "last_scraped": "2026-07-06T20:00:25.379002"
   },
   {
     "name": "نوادر ديور",
     "store_url": "https://mahally.com/stores/201271244/",
     "sitemap_url": "",
-    "mahally_store_id": 201271244
+    "mahally_store_id": 201271244,
+    "total_products": 3172,
+    "last_scraped": "2026-07-06T20:00:28.944749"
   },
   {
     "name": "عين ازال للعطور",
     "store_url": "https://mahally.com/stores/1823502735/",
     "sitemap_url": "",
-    "mahally_store_id": 1823502735
+    "mahally_store_id": 1823502735,
+    "total_products": 3093,
+    "last_scraped": "2026-07-06T20:00:32.107566"
   },
   {
     "name": "بوين أروما",
     "store_url": "https://mahally.com/stores/622532047/",
     "sitemap_url": "",
-    "mahally_store_id": 622532047
+    "mahally_store_id": 622532047,
+    "total_products": 351,
+    "last_scraped": "2026-07-06T20:00:34.390355"
   },
   {
     "name": "Jadastore",
     "store_url": "https://mahally.com/stores/1286092118/",
     "sitemap_url": "",
-    "mahally_store_id": 1286092118
+    "mahally_store_id": 1286092118,
+    "total_products": 1348,
+    "last_scraped": "2026-07-06T20:00:37.303884"
   },
   {
     "name": "افنيوم للعطور",
     "store_url": "https://mahally.com/stores/411934091/",
     "sitemap_url": "",
-    "mahally_store_id": 411934091
+    "mahally_store_id": 411934091,
+    "total_products": 5850,
+    "last_scraped": "2026-07-06T20:00:41.064523"
   },
   {
     "name": "العبادي للعطور",
     "store_url": "https://mahally.com/stores/1448341371/",
     "sitemap_url": "",
-    "mahally_store_id": 1448341371
+    "mahally_store_id": 1448341371,
+    "total_products": 1899,
+    "last_scraped": "2026-07-06T20:00:44.018196"
   },
   {
     "name": "وسطاء العطور",
     "store_url": "https://mahally.com/stores/934369944/",
     "sitemap_url": "",
-    "mahally_store_id": 934369944
+    "mahally_store_id": 934369944,
+    "total_products": 8924,
+    "last_scraped": "2026-07-06T20:00:48.884735"
   },
   {
     "name": "نواعم",
     "store_url": "https://mahally.com/stores/413235677/",
     "sitemap_url": "",
-    "mahally_store_id": 413235677
+    "mahally_store_id": 413235677,
+    "total_products": 7399,
+    "last_scraped": "2026-07-06T20:00:53.714545"
   },
   {
     "name": "مي سانتو",
     "store_url": "https://mahally.com/stores/523645552/",
     "sitemap_url": "",
-    "mahally_store_id": 523645552
+    "mahally_store_id": 523645552,
+    "total_products": 6443,
+    "last_scraped": "2026-07-06T20:00:57.789364"
   },
   {
     "name": "هالفتي للعطور",
     "store_url": "https://mahally.com/stores/1632365155/",
     "sitemap_url": "",
-    "mahally_store_id": 1632365155
+    "mahally_store_id": 1632365155,
+    "total_products": 5040,
+    "last_scraped": "2026-07-06T20:01:01.367803"
   },
   {
     "name": "ميني نيش",
     "store_url": "https://mahally.com/stores/1679916278/",
     "sitemap_url": "",
-    "mahally_store_id": 1679916278
+    "mahally_store_id": 1679916278,
+    "total_products": 4559,
+    "last_scraped": "2026-07-06T20:01:05.019261"
   },
   {
     "name": "نفحات عطرية",
     "store_url": "https://mahally.com/stores/1090760497/",
     "sitemap_url": "",
-    "mahally_store_id": 1090760497
+    "mahally_store_id": 1090760497,
+    "total_products": 1936,
+    "last_scraped": "2026-07-06T20:01:07.660319"
   },
   {
     "name": "ميوز العطور",
     "store_url": "https://mahally.com/stores/1531737335/",
     "sitemap_url": "",
-    "mahally_store_id": 1531737335
+    "mahally_store_id": 1531737335,
+    "total_products": 1829,
+    "last_scraped": "2026-07-06T20:01:10.292554"
   },
   {
     "name": "ميرا نايس",
     "store_url": "https://mahally.com/stores/1326623649/",
     "sitemap_url": "",
-    "mahally_store_id": 1326623649
+    "mahally_store_id": 1326623649,
+    "total_products": 775,
+    "last_scraped": "2026-07-06T20:01:12.482467"
   },
   {
     "name": "خبير العطور",
@@ -237,7 +293,9 @@
     "name": "حنان",
     "store_url": "https://mahally.com/ar/stores/615954461/",
     "sitemap_url": "",
-    "mahally_store_id": 615954461
+    "mahally_store_id": 615954461,
+    "total_products": 4261,
+    "last_scraped": "2026-07-06T20:01:30.840678"
   },
   {
     "name": "اريج امواج",
@@ -250,5 +308,13 @@
     "store_url": "https://mahally.com/ar/stores/1165709693/",
     "sitemap_url": "",
     "mahally_store_id": 1165709693
+  },
+  {
+    "name": "السنيدي",
+    "store_url": "https://mahally.com/ar/stores/2002410836/",
+    "sitemap_url": "",
+    "mahally_store_id": 2002410836,
+    "total_products": 2997,
+    "last_scraped": "2026-07-06T20:01:42.686293"
   }
 ]

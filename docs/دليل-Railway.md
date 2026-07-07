@@ -38,9 +38,9 @@
 
 ## الخطوة 4 — ارفع البيانات إلى الـVolume (مرة واحدة)
 الملفات الثلاثة من مجلد `data` المحلي:
-- `pricing_v18.db` (≈263MB) · `missing_cache.pkl` (≈11MB) · **`pricing_cache.pkl` (≈14MB)**
+- `pricing_v18.db` (≈263MB) · `missing_cache.json` (≈11MB) · **`pricing_cache.json` (≈14MB)**
 
-> ⚠️ **شحن `pricing_cache.pkl` مهم جداً:** بدونه أول تحليل يبني الفهرس ~22–30 دقيقة
+> ⚠️ **شحن `pricing_cache.json` مهم جداً:** بدونه أول تحليل يبني الفهرس ~22–30 دقيقة
 > وقد يُنهيه Railway (timeout/إعادة تشغيل). **معه أول فتح فوري.**
 
 الرفع يحتاج وصول المالك عبر أداة Railway (لا يمكن سحب 263MB من اللوحة):
@@ -51,8 +51,8 @@ railway login
 railway link               # اختر المشروع والخدمة
 # انسخ الملفات الثلاثة إلى الـVolume المركّب على /data:
 railway run cp ./data/pricing_v18.db    /data/pricing_v18.db
-railway run cp ./data/missing_cache.pkl /data/missing_cache.pkl
-railway run cp ./data/pricing_cache.pkl /data/pricing_cache.pkl
+railway run cp ./data/missing_cache.json /data/missing_cache.json
+railway run cp ./data/pricing_cache.json /data/pricing_cache.json
 # تحقّق:
 railway run ls -lh /data
 ```
