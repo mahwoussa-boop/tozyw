@@ -133,7 +133,8 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
 
         # ✅ موافقة بالسعر المقترَح (إن وُجد)
         if suggested is not None:
-            if c_appr.button(f"✅ موافقة ({suggested:g})", key=f"opp_appr_{idx}"):
+            if c_appr.button(f"✅ موافقة ({suggested:g})", key=f"opp_appr_{idx}",
+                             use_container_width=True):
                 append_price_decision(
                     o.norm_name, our_price=suggested, price=median,
                     decision="approved",
@@ -150,7 +151,7 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
             "تعديل السعر", min_value=0.0, value=default_val, step=1.0,
             key=f"opp_editval_{idx}", label_visibility="collapsed",
         )
-        if c_edit.button("✏️ تعديل", key=f"opp_editbtn_{idx}"):
+        if c_edit.button("✏️ تعديل", key=f"opp_editbtn_{idx}", use_container_width=True):
             append_price_decision(
                 o.norm_name, our_price=round(new_val), price=median,
                 decision="edited",
