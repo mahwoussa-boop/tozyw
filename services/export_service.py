@@ -142,7 +142,8 @@ def to_make_payload(df: pd.DataFrame | None, section_type: str = "update") -> li
     if df is None or (hasattr(df, "empty") and df.empty):
         return []
     products: list[dict[str, Any]] = []
-    for _, row in df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for row in df.to_dict('records'):
         product = _build_make_product(row, section_type)
         if product is not None:
             products.append(product)
@@ -176,7 +177,8 @@ def to_quantity_payload(df: pd.DataFrame | None, quantity: int) -> list[dict[str
     if df is None or (hasattr(df, "empty") and df.empty):
         return []
     items: list[dict[str, Any]] = []
-    for _, row in df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for row in df.to_dict('records'):
         item = _build_quantity_product(row, quantity)
         if item is not None:
             items.append(item)
@@ -280,7 +282,8 @@ def to_new_products_payload(df: pd.DataFrame | None) -> list[dict[str, Any]]:
     if df is None or (hasattr(df, "empty") and df.empty):
         return []
     items: list[dict[str, Any]] = []
-    for _, row in df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for row in df.to_dict('records'):
         item = _build_new_product(row)
         if item is not None:
             items.append(item)
@@ -300,7 +303,8 @@ class ExportService:
     """خدمة التصدير: Make payload + Salla + CSV/Excel + إرسال webhook."""
 
     def __init__(
-        self, poster: Optional[Callable[..., Any]] = None,
+        self,
+        poster: Optional[Callable[..., Any]] = None,
     ) -> None:
         self._poster = poster
 

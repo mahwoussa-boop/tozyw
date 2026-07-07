@@ -284,7 +284,7 @@ class AIPriceDecision(BaseModel):
     min_margin: float = Field(default=0.0, description="هامش ربح أدنى مطلق (ريال)")
     min_margin_pct: float = Field(default=0.0, description="هامش ربح أدنى نسبة % من التكلفة")
     competitor_min_price: Optional[float] = Field(default=None, alias="سعر_المنافس")
-    max_factor: float = Field(default=3.0, gt=0, description="سقف = max_factor × أكبر مرجع")
+    max_factor: float = Field(default=2.5, gt=0, description="سقف = max_factor × أكبر مرجع")
 
     suggested_price: float = Field(alias="السعر_المقترح")
     action: Optional[ActionType] = Field(default=None, alias="القرار")

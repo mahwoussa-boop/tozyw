@@ -14,10 +14,12 @@
 """
 from __future__ import annotations
 
+from core.product_entity import _utcnow
+
 import math
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from infrastructure.db_manager import DatabaseManager
@@ -52,7 +54,7 @@ class AICallMetrics:
     cached: bool = False
     error_message: str = ""
     operation: str = ""
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict[str, Any]:
         """تحويل لقاموس للتخزين في قاعدة البيانات."""
@@ -85,11 +87,11 @@ class AICallMetrics:
             try:
                 parsed_ts = datetime.fromisoformat(ts)
             except ValueError:
-                parsed_ts = datetime.utcnow()
+                parsed_ts = _utcnow()
         elif isinstance(ts, datetime):
             parsed_ts = ts
         else:
-            parsed_ts = datetime.utcnow()
+            parsed_ts = _utcnow()
 
         return cls(
             metric_id=d.get("metric_id", uuid.uuid4().hex[:12]),
@@ -532,13 +534,13 @@ class AIMetricsCollector:
 
 def _today() -> date:
     """يعيد تاريخ اليوم (UTC)."""
-    return datetime.utcnow().date()
+    return _utcnow().date()
 
 
 def _days_ago_iso(days: int) -> str:
     """يعيد التاريخ قبل ``days`` يوم بتنسيق ISO مع بداية اليوم."""
     from datetime import timedelta
-    d = datetime.utcnow() - timedelta(days=days)
+    d = _utcnow() - timedelta(days=days)
     return d.date().isoformat() + "T00:00:00"
 
 

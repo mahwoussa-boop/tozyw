@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """scripts/backup_data.py — نسخة أمان لبيت البيانات (قابل لإعادة الاستخدام).
 
-ينسخ إلى data/backups/<اليوم>/: اللقطة ui_session.pkl + قاعدة pricing_v18.db
+ينسخ إلى data/backups/<اليوم>/: اللقطة ui_session.json + قاعدة pricing_v18.db
 (عبر sqlite backup API — قراءة فقط من المصدر، نسخة متسقة حتى مع WAL) + كل ملفات
 csv/json الصغيرة في جذر data. يفحص المساحة الحرة أولاً ويتوقف إن كانت ستنزل
 تحت الحد الأدنى بعد النسخ. يطبع الحجم + SHA-256 لكل ملف منسوخ.
@@ -29,7 +29,7 @@ def _sha256(path: Path) -> str:
 
 
 def _targets() -> list[Path]:
-    fixed = [DATA_DIR / "ui_session.pkl", DATA_DIR / "pricing_v18.db"]
+    fixed = [DATA_DIR / "ui_session.json", DATA_DIR / "pricing_v18.db"]
     small = [p for p in sorted(DATA_DIR.glob("*.csv")) + sorted(DATA_DIR.glob("*.json"))
              if p.stat().st_size <= SMALL_MAX]
     return [p for p in fixed + small if p.exists()]

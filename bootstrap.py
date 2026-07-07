@@ -159,7 +159,12 @@ def build_container(settings: Optional[Settings] = None) -> Container:
         settings=settings,
         db=db,
         classification=ClassificationService(),
-        pricing=PricingService(),
+        pricing=PricingService(
+            competitor_modeler=competitor_modeler,
+            price_predictor=PriceTrendPredictor(db),
+            seasonal_engine=SeasonalPricingEngine(),
+            price_monitor=price_monitor,
+        ),
         audit=AuditService(),
         ai=ai,
         export=ExportService(),
@@ -244,7 +249,7 @@ def run_missing_analysis(
     missing_df = MissingService.to_dataframe(rows)
     if use_cache and signature:
         save_cache(cache_path, signature, missing_df)
-    green = int((missing_df.get("مستوى_الثقة") == "green").sum()) if not missing_df.empty else 0
+    green = int((missing_df["مستوى_الثقة"] == "green").sum()) if not missing_df.empty and "مستوى_الثقة" in missing_df.columns else 0
     return missing_df, {
         "cached": False, "rows": len(missing_df),
         "candidates": len(candidates), "our_products": len(names),

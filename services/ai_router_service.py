@@ -46,8 +46,8 @@ def _ai_failure_reason() -> str:
         errs = get_last_errors()
         if errs:
             return str(errs[0])[:160]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("تعذّر جلب أخطاء AI: %s", exc)
     return "لم تُعاد استجابة"
 
 # ── استيراد البرومبتات (يُنشأ لاحقاً في services/ai_prompts.py) ──────
@@ -461,7 +461,8 @@ class AIRouterService:
             "decision": COL_DECISION,
         }
         rows: list[dict[str, str]] = []
-        for _, row in df_slice.iterrows():
+        # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+        for row in df_slice.to_dict('records'):
             item: dict[str, str] = {}
             for key, col in column_map.items():
                 item[key] = _safe_str(row.get(col))

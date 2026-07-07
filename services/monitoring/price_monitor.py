@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from core.product_entity import _utcnow
 from infrastructure.db_manager import DatabaseManager
 
 
@@ -28,7 +29,7 @@ class PriceSnapshot:
     max_competitor_price: float = 0.0
     price_position: str = "competitive"
     gap_pct: float = 0.0
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=_utcnow)
 
     def to_dict(self) -> dict[str, Any]:
         """يحوّل اللقطة إلى قاموس قابل للتسلسل."""
@@ -59,7 +60,7 @@ class PriceAlert:
     old_value: float = 0.0
     new_value: float = 0.0
     change_pct: float = 0.0
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=_utcnow)
 
 
 @dataclass
@@ -76,7 +77,7 @@ class MonitoringReport:
     avg_gap_pct: float = 0.0
     snapshots: list[PriceSnapshot] = field(default_factory=list)
     alerts: list[PriceAlert] = field(default_factory=list)
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=_utcnow)
 
 
 class ContinuousPriceMonitor:
@@ -189,7 +190,7 @@ class ContinuousPriceMonitor:
             max_competitor_price=round(max_comp, 2),
             price_position=position,
             gap_pct=round(gap_pct, 2),
-            created_at=datetime.utcnow(),
+            created_at=_utcnow(),
         )
         self._store_snapshot(snap)
         return snap
@@ -229,7 +230,7 @@ class ContinuousPriceMonitor:
         Returns:
             قائمة تنبيهات بالتغيرات المكتشفة.
         """
-        cutoff = (datetime.utcnow() - timedelta(hours=lookback_hours)).isoformat()
+        cutoff = (_utcnow() - timedelta(hours=lookback_hours)).isoformat()
         rows = self._db.query(
             "SELECT * FROM price_snapshots "
             "WHERE product_name = ? AND created_at >= ? "
@@ -244,7 +245,7 @@ class ContinuousPriceMonitor:
         previous = self._row_to_snapshot(rows[1])
 
         alerts: list[PriceAlert] = []
-        now = datetime.utcnow()
+        now = _utcnow()
 
         # --- competitor_undercut: منافس خفّض سعره تحت سعرنا ---
         for store, new_price in current.competitor_prices.items():
@@ -463,7 +464,7 @@ class ContinuousPriceMonitor:
             avg_gap_pct=round(avg_gap, 2),
             snapshots=snapshots,
             alerts=all_alerts,
-            created_at=datetime.utcnow(),
+            created_at=_utcnow(),
         )
 
     # ────────────────── أدوات داخلية ──────────────────

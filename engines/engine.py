@@ -410,6 +410,23 @@ def _get_db_conn():
         return _db_conn
 
 
+def _close_db_conn():
+    """يغلق الاتصال الدائم عند إنهاء البرنامج (ResourceWarning)."""
+    global _db_conn
+    with _db_lock:
+        if _db_conn is not None:
+            try:
+                _db_conn.close()
+            except Exception:
+                pass
+            finally:
+                _db_conn = None
+
+
+import atexit
+atexit.register(_close_db_conn)
+
+
 def _init_db():
     try:
         _get_db_conn()
@@ -1049,6 +1066,7 @@ def extract_brand(text):
                         return ""
     return ""
 
+@_functools.lru_cache(maxsize=10000)
 def extract_type(text):
     """
     v34: استخراج تركيز العطر بدقة من النص الخام (عربي+إنجليزي) — قبل أن يشوّهه normalize.
@@ -1095,6 +1113,7 @@ def extract_type(text):
         base = base + "+INT"
     return base
 
+@_functools.lru_cache(maxsize=10000)
 def extract_gender(text):
     if not isinstance(text, str): return ""
     tl = text.lower()
@@ -1801,7 +1820,8 @@ class CompIndex:
         if _price_cols:
             self.prices = pd.to_numeric(self.df[_price_cols[0]].astype(str).str.replace(',','',regex=False), errors='coerce').fillna(0).tolist()
         else:
-            self.prices = [_price(row) for _, row in self.df.iterrows()]
+            # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+            self.prices = [_price_from_dict(row) for row in self.df.to_dict('records')]
         _id_cols = [id_col] if id_col and id_col in self.df.columns else []
         if _id_cols:
             self.ids = self.df[_id_cols[0]].fillna('').astype(str).str.strip().tolist()
@@ -2766,7 +2786,16 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         # ✅ إصلاح #2: حذف time.sleep(0.5) — مخالف لقواعد Streamlit Main Thread
 
     def _cell_clean(r, col):
-        if not col or col not in r.index:
+        if not col:
+            return ""
+        # ⚡ WORKS WITH BOTH dict and Series
+        if hasattr(r, "index"):
+            if col not in r.index:
+                return ""
+        elif isinstance(r, dict):
+            if col not in r:
+                return ""
+        else:
             return ""
         v = r.get(col, "")
         if v is None or (isinstance(v, float) and pd.isna(v)):
@@ -2776,7 +2805,8 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
             return ""
         return s
 
-    for i, (_, row) in enumerate(our_df.iterrows()):
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for i, row in enumerate(our_df.to_dict('records')):
         product = str(row.get(our_col, "")).strip()
         our_no  = _cell_clean(row, our_no_col)
         if not product:
@@ -3028,6 +3058,47 @@ def classify_product_category(name: str) -> str:
 # ═══════════════════════════════════════════════════════
 #  المنتجات المفقودة — كشف التكرار الفائق الدقة v22
 # ═══════════════════════════════════════════════════════
+def _price_from_dict(row):
+    for c in ["السعر", "سعر المنتج", "سعر_المنتج", "Price", "price", "سعر", "PRICE", "السعر بعد الخصم"]:
+        if c in row:
+            try: return float(str(row[c]).replace(",",""))
+            except (ValueError, TypeError): pass
+    for c, v in row.items():
+        cl = str(c).lower()
+        if "سعر" not in cl and "price" not in cl and "cost" not in cl and "ثمن" not in cl:
+            continue
+        try:
+            val = float(str(v).replace(",",""))
+            if 1 <= val <= 99999:
+                return val
+        except (ValueError, TypeError):
+            pass
+    return 0.0
+
+
+def _first_product_page_url_from_dict(row):
+    """أول رابط http لا يبدو ملف صورة مباشر (صفحة منتج) — نسخة dict."""
+    for c, v in row.items():
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            continue
+        s = str(v).strip()
+        if not s.startswith("http"):
+            continue
+        if _looks_like_image_url(s):
+            continue
+        return s.split()[0]
+    return ""
+
+
+def _first_image_url_from_dict(row):
+    """أول قيمة في الصف تبدو رابط صورة — نسخة dict."""
+    for c, v in row.items():
+        u = _extract_image_url_from_cell(v)
+        if u:
+            return u
+    return ""
+
+
 def find_missing_products(our_df, comp_dfs):
     """
     v26 — كشف المنتجات المفقودة الفائق الدقة:
@@ -3040,23 +3111,23 @@ def find_missing_products(our_df, comp_dfs):
     our_col = _name_col_for_analysis(our_df)
 
     # ── بناء فهرس منتجاتنا الكامل ─────────────────────────────────────
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ list comprehension على to_dict
+    our_records = our_df.to_dict('records')
     our_items = []
-    for _, r in our_df.iterrows():
+    for r in our_records:
         name = str(r.get(our_col, "")).strip()
         if not name or is_sample(name): continue
         brand  = extract_brand(name)
         norm   = normalize(name)
-        # normalize_aggressive: يحذف عطر/بارفيوم/بيرفيوم... للمطابقة الحساسة
-        agg    = normalize_name(name)   # ← normalize_name
+        agg    = normalize_name(name)
         pline  = extract_product_line(name, brand)
         is_t   = is_tester(name)
-        # نسخة مُجرَّدة من "تستر" للمقارنة مع الأساسي
         bare_n    = re.sub(r"\btester\b|تستر|tester", "", agg).strip()
         our_items.append({
             "raw":      name,
             "norm":     norm,
-            "agg":      agg,       # ← النسخة العنيفة للمطابقة
-            "bare":     bare_n,    # ← بدون تستر
+            "agg":      agg,
+            "bare":     bare_n,
             "brand":    brand,
             "pline":    pline,
             "size":     extract_size(name),
@@ -3216,7 +3287,8 @@ def find_missing_products(our_df, comp_dfs):
         img_col = _find_image_column(cdf) or ""
         url_col = _find_url_column(cdf) or ""
 
-        for _, row in cdf.iterrows():
+        # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+        for row in cdf.to_dict('records'):
             cp = str(row.get(ccol, "")).strip()
             if not cp or is_sample(cp): continue
 
@@ -3228,7 +3300,7 @@ def find_missing_products(our_df, comp_dfs):
             bare_ck = re.sub(r"\btester\b|تستر|tester", "", c_agg).strip()
             if not bare_ck or len(bare_ck) < 3:
                 continue
-            comp_sku_raw = _pid(row, icol)
+            comp_sku_raw = _norm_sku_barrier(str(row.get(icol, "")))
             comp_sku_key = _norm_sku_barrier(comp_sku_raw)
             comp_url_key = (_cell_str(row, url_col).strip().lower() if url_col else "")
             dedupe_key = (
@@ -3257,7 +3329,7 @@ def find_missing_products(our_df, comp_dfs):
             if any(w in _cp_low for w in ('مجموعة','مجموعه','طقم','gift set','gift box','set ')):
                 continue
             # رفض الأسعار المتطرفة (أقل من 20 ريال أو أكثر من 15000)
-            _cp_price = _price(row)
+            _cp_price = _price_from_dict(row)
             if _cp_price > 0 and (_cp_price < 20 or _cp_price > 15000):
                 continue
             # رفض الأسماء القصيرة جداً (أقل من 8 حروف)
@@ -3323,10 +3395,10 @@ def find_missing_products(our_df, comp_dfs):
 
             _img_url = _extract_image_url_from_cell(row.get(img_col)) if img_col else ""
             if not _img_url:
-                _img_url = _first_image_url_from_row(row)
+                _img_url = _first_image_url_from_dict(row)
             _rlink = _cell_str(row, url_col) if url_col else ""
             if not (_rlink and _rlink.startswith("http")):
-                _rlink = _first_product_page_url_from_row(row)
+                _rlink = _first_product_page_url_from_dict(row)
             # ملفات بلا عمود صورة (رابط صفحة فقط مثل مهلة): og:image ثم أيقونة الموقع
             if not _img_url and _rlink and _rlink.startswith("http"):
                 _try_og = fetch_og_image_url(_rlink)
@@ -3336,8 +3408,8 @@ def find_missing_products(our_df, comp_dfs):
                 _img_url = favicon_url_for_site(_rlink)
             entry = {
                 "منتج_المنافس":  cp,
-                "معرف_المنافس":  _pid(row, icol),
-                "سعر_المنافس":   _price(row),
+                "معرف_المنافس":  _norm_sku_barrier(str(row.get(icol, ""))),
+                "سعر_المنافس":   _price_from_dict(row),
                 "المنافس":       cname,
                 "الماركة":       c_brand,
                 "الحجم":         f"{int(c_size)}ml" if c_size else "",
@@ -3477,7 +3549,8 @@ def prepare_missing_for_upload(missing_df, margin_pct=15):
     rows = []
     _used_skus = set()
     
-    for _, r in green.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for r in green.to_dict('records'):
         raw_name = str(r.get("منتج_المنافس", "")).strip()
         if not raw_name:
             continue
@@ -3741,7 +3814,8 @@ def smart_missing_barrier(missing_df: pd.DataFrame, our_df: pd.DataFrame, thresh
     our_skus = _our_sku_set(our_df)
 
     keep_idx = []
-    for idx, row in filtered_df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for idx, row in enumerate(filtered_df.to_dict('records')):
         comp_sku = _norm_sku_barrier(row.get("معرف_المنافس", ""))
         raw_sku = str(row.get("معرف_المنافس", "")).strip()
         comp_name = str(row.get("منتج_المنافس", "")).strip()
@@ -3753,7 +3827,7 @@ def smart_missing_barrier(missing_df: pd.DataFrame, our_df: pd.DataFrame, thresh
         if match and match[1] >= threshold:
             continue
 
-        keep_idx.append(idx)
+        keep_idx.append(filtered_df.index[idx])
 
     if not keep_idx:
         return pd.DataFrame()

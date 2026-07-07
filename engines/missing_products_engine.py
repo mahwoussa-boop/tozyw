@@ -264,8 +264,10 @@ def detect_missing(comp_df: pd.DataFrame, catalog: pd.DataFrame,
     # settled in the AI-verify pass without a second scan.
     row_ids: Dict[int, str] = {}
 
-    for idx, row in comp_df.iterrows():
-        q = row["_norm"]
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for original_idx, row in enumerate(comp_df.to_dict('records')):
+        idx = comp_df.index[original_idx]
+        q = row.get("_norm", "")
         if not q:
             # Phase 0: empty-normalized rows still exist as scraped products.
             # Record them so the invariant isn't silently broken.
@@ -313,23 +315,23 @@ def detect_missing(comp_df: pd.DataFrame, catalog: pd.DataFrame,
             uncertain.append((idx, row, score))
             continue
         # مفقود مؤكد
-        k = _hash_key(row["اسم_المنتج"])
+        k = _hash_key(row.get("اسم_المنتج", ""))
         if k in seen_keys:
             # Duplicate within competitors: keep the higher price but make
             # sure the ledger still sees this row as CONFIRMED_MISSING so the
             # invariant counts it.
-            if float(row["السعر"] or 0) > seen_keys[k].price:
-                seen_keys[k].price = float(row["السعر"] or 0)
-                seen_keys[k].competitor = row["المنافس"]
-                seen_keys[k].url = row["الرابط"]
+            if float(row.get("السعر", 0) or 0) > seen_keys[k].price:
+                seen_keys[k].price = float(row.get("السعر", 0) or 0)
+                seen_keys[k].competitor = row.get("المنافس", "")
+                seen_keys[k].url = row.get("الرابط", "")
             _led.mark_state(cid, CONFIRMED_MISSING,
                             reason_code="duplicate_missing",
                             last_score=float(score))
             continue
         seen_keys[k] = MissingProduct(
-            name=row["اسم_المنتج"], price=float(row["السعر"] or 0),
-            competitor=row["المنافس"], url=row["الرابط"],
-            image=row["الصورة"], key=k, confidence="sure_missing",
+            name=row.get("اسم_المنتج", ""), price=float(row.get("السعر", 0) or 0),
+            competitor=row.get("المنافس", ""), url=row.get("الرابط", ""),
+            image=row.get("الصورة", ""), key=k, confidence="sure_missing",
         )
         _led.mark_state(cid, CONFIRMED_MISSING,
                         reason_code="sure_missing",
@@ -342,13 +344,13 @@ def detect_missing(comp_df: pd.DataFrame, catalog: pd.DataFrame,
     if use_ai and uncertain and _call_gemini:
         for idx, row, score in uncertain:
             cid = row_ids.get(int(idx), "")
-            if _ai_is_missing(row["اسم_المنتج"], catalog, score):
-                k = _hash_key(row["اسم_المنتج"])
+            if _ai_is_missing(row.get("اسم_المنتج", ""), catalog, score):
+                k = _hash_key(row.get("اسم_المنتج", ""))
                 if k not in seen_keys:
                     seen_keys[k] = MissingProduct(
-                        name=row["اسم_المنتج"], price=float(row["السعر"] or 0),
-                        competitor=row["المنافس"], url=row["الرابط"],
-                        image=row["الصورة"], key=k, confidence="ai_verified",
+                        name=row.get("اسم_المنتج", ""), price=float(row.get("السعر", 0) or 0),
+                        competitor=row.get("المنافس", ""), url=row.get("الرابط", ""),
+                        image=row.get("الصورة", ""), key=k, confidence="ai_verified",
                     )
                 if cid:
                     _led.mark_state(cid, CONFIRMED_MISSING,
@@ -364,13 +366,13 @@ def detect_missing(comp_df: pd.DataFrame, catalog: pd.DataFrame,
         # Phase 0: these become RETRY_PENDING in the ledger, not a silent
         # "uncertain" limbo — Phase 4 will drive them to a terminal state.
         for idx, row, score in uncertain:
-            k = _hash_key(row["اسم_المنتج"])
+            k = _hash_key(row.get("اسم_المنتج", ""))
             cid = row_ids.get(int(idx), "")
             if k not in seen_keys:
                 seen_keys[k] = MissingProduct(
-                    name=row["اسم_المنتج"], price=float(row["السعر"] or 0),
-                    competitor=row["المنافس"], url=row["الرابط"],
-                    image=row["الصورة"], key=k, confidence="uncertain",
+                    name=row.get("اسم_المنتج", ""), price=float(row.get("السعر", 0) or 0),
+                    competitor=row.get("المنافس", ""), url=row.get("الرابط", ""),
+                    image=row.get("الصورة", ""), key=k, confidence="uncertain",
                 )
             if cid:
                 _led.mark_state(cid, RETRY_PENDING,

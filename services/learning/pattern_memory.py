@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from infrastructure.db_manager import DatabaseManager
@@ -51,8 +51,8 @@ class UserPattern:
     sample_count: int = 0
     approval_rate: float = 0.0
     avg_deviation: float = 0.0
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    last_seen: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict:
         """يحوّل النمط إلى قاموس قابل للتسلسل بـ JSON."""
@@ -228,7 +228,8 @@ class PatternMemory:
             })
 
         patterns: list[UserPattern] = []
-        now = datetime.utcnow()
+        from core.product_entity import _utcnow
+        now = _utcnow()
 
         for brand, decisions in brand_data.items():
             total = len(decisions)
@@ -321,7 +322,8 @@ class PatternMemory:
         }
 
         patterns: list[UserPattern] = []
-        now = datetime.utcnow()
+        from core.product_entity import _utcnow
+        now = _utcnow()
 
         for tier, decisions in tier_data.items():
             total = len(decisions)
@@ -413,7 +415,8 @@ class PatternMemory:
         }
 
         patterns: list[UserPattern] = []
-        now = datetime.utcnow()
+        from core.product_entity import _utcnow
+        now = _utcnow()
 
         for section, decisions in section_data.items():
             total = len(decisions)

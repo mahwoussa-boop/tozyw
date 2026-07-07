@@ -118,19 +118,19 @@ def check_ai_router_service() -> bool:
 def check_ai_mini_run() -> dict:
     _header("CHECK 3: AI Mini Run (Safe Sample)")
 
-    import pickle
+    import json
     import pandas as pd
     from pathlib import Path
     from conf.constants import DATA_DIR
 
-    snapshot_path = DATA_DIR / "ui_session.pkl"
+    snapshot_path = DATA_DIR / "ui_session.json"
 
     # Try loading from snapshot
     review_df = pd.DataFrame()
     if snapshot_path.exists():
         try:
-            with open(snapshot_path, "rb") as f:
-                snap = pickle.load(f)
+            with open(snapshot_path, "r", encoding="utf-8") as f:
+                snap = json.load(f)
             sections = snap.get("sections", {})
             review_df = sections.get("review", pd.DataFrame())
             _info(f"Loaded review section: {len(review_df)} products")
@@ -233,18 +233,18 @@ def check_ai_mini_run() -> dict:
 def check_closed_loop() -> bool:
     _header("CHECK 4: Closed-Loop Accounting")
 
-    import pickle
+    import json
     import pandas as pd
     from conf.constants import DATA_DIR, COMPETITOR_DB_PATH
 
-    snapshot_path = DATA_DIR / "ui_session.pkl"
+    snapshot_path = DATA_DIR / "ui_session.json"
     if not snapshot_path.exists():
         _warn("No snapshot file - cannot verify closed loop")
         return False
 
     try:
-        with open(snapshot_path, "rb") as f:
-            snap = pickle.load(f)
+        with open(snapshot_path, "r", encoding="utf-8") as f:
+            snap = json.load(f)
         sections = snap.get("sections", {})
         missing_df = snap.get("missing_df")
 

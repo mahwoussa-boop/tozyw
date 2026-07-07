@@ -105,7 +105,8 @@ class AnomalyDetectionEngine:
             return []
 
         anomalies: list[PriceAnomaly] = []
-        now = datetime.utcnow()
+        from core.product_entity import _utcnow
+        now = _utcnow()
         mean = _mean(prices)
         std = _std(prices)
 

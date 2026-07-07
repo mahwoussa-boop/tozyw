@@ -11,9 +11,10 @@
 """
 from __future__ import annotations
 
+import io
+import json
 import logging
 import os
-import pickle
 import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -120,11 +121,12 @@ def load_cache(path: str, signature: str) -> Optional[pd.DataFrame]:
     if not signature or not os.path.exists(path):
         return None
     try:
-        with open(path, "rb") as handle:
-            cached = pickle.load(handle)
-        if (isinstance(cached, dict) and cached.get("sig") == signature
-                and isinstance(cached.get("df"), pd.DataFrame)):
-            return cached["df"]
+        with open(path, "r", encoding="utf-8") as handle:
+            cached = json.load(handle)
+        if (isinstance(cached, dict) and cached.get("sig") == signature):
+            df_data = cached.get("df")
+            if isinstance(df_data, dict) and df_data.get("__type__") == "DataFrame":
+                return pd.read_json(io.StringIO(df_data["data"]), orient="split")
     except Exception:
         return None
     return None
@@ -136,9 +138,11 @@ def save_cache(path: str, signature: str, df: pd.DataFrame) -> None:
         return
     tmp = path + ".tmp"
     try:
-        with open(tmp, "wb") as handle:
-            pickle.dump({"sig": signature, "df": df}, handle,
-                        protocol=pickle.HIGHEST_PROTOCOL)
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"sig": signature, "df": {"__type__": "DataFrame", "data": df.to_json(orient="split")}},
+                handle, ensure_ascii=False,
+            )
         os.replace(tmp, path)
     except Exception as exc:
         logging.getLogger("missing_service").warning(

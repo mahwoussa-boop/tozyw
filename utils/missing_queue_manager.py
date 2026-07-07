@@ -481,10 +481,12 @@ def enqueue_missing_products(
         })
 
     if new_products:
-        pq = pd.concat([pq, pd.DataFrame(new_products)], ignore_index=True)
+        new_df = pd.DataFrame(new_products, columns=PRODUCTS_QUEUE_COLS).fillna("").astype(str)
+        pq = pd.concat([pq, new_df], ignore_index=True)
         _write_csv(pq, PRODUCTS_QUEUE_FILE)
     if new_brands:
-        bq = pd.concat([bq, pd.DataFrame(new_brands)], ignore_index=True)
+        new_df = pd.DataFrame(new_brands, columns=BRANDS_QUEUE_COLS).fillna("").astype(str)
+        bq = pd.concat([bq, new_df], ignore_index=True)
         _write_csv(bq, BRANDS_QUEUE_FILE)
 
     return {

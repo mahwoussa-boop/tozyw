@@ -194,7 +194,8 @@ class ProductRepository:
         Returns:
             قائمة الكيانات القديمة (stale).
         """
-        cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+        from core.product_entity import _utcnow
+        cutoff = (_utcnow() - timedelta(days=days)).isoformat()
         rows = self._db.query(
             "SELECT * FROM product_entities WHERE updated_at < ?",
             (cutoff,),

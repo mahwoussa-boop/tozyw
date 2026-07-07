@@ -236,7 +236,7 @@ class DataQualityScorer:
             # عدّ الخلايا غير الفارغة وغير NA
             non_empty = df[col].dropna()
             # تجاهل السلاسل الفارغة أيضاً
-            if non_empty.dtype == object:
+            if pd.api.types.is_string_dtype(non_empty):
                 non_empty = non_empty[non_empty.astype(str).str.strip() != ""]
             filled_cells += len(non_empty)
             empty_count = total_rows - len(non_empty)

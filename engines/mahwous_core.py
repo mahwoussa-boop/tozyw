@@ -100,26 +100,28 @@ def apply_strict_pipeline_filters(
     keep_idx: List[Any] = []
     excluded_reasons: Dict[int, str] = {}
 
-    for idx, row in df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for idx, row in enumerate(df.to_dict('records')):
+        original_idx = df.index[idx]
         name = str(row.get(actual_col, "")).strip()
         
         # 1. الأسماء الفارغة
         if not name or name.lower() in ("nan", "none", "<na>"):
             stats["dropped_empty_name"] += 1
-            excluded_reasons[idx] = "اسم فارغ"
+            excluded_reasons[original_idx] = "اسم فارغ"
             continue
             
         # 2. كلمات استبعاد العينات
         if _is_sample_strict(name):
             stats["dropped_sample_kw"] += 1
             stats["excluded_rows"].append({"name": name, "reason": "كلمة عينة محظورة"})
-            excluded_reasons[idx] = "كلمة عينة محظورة"
+            excluded_reasons[original_idx] = "كلمة عينة محظورة"
             continue
             
         if _classify_rejected(name):
             stats["dropped_class_rejected"] += 1
             stats["excluded_rows"].append({"name": name, "reason": "تصنيف مستبعد (عينة/تقسيم)"})
-            excluded_reasons[idx] = "تصنيف مستبعد (عينة/تقسيم)"
+            excluded_reasons[original_idx] = "تصنيف مستبعد (عينة/تقسيم)"
             continue
             
         # 3. الأحجام الصغيرة جداً (أقل من 2 مل افتراضياً بدل 5 مل)
@@ -127,10 +129,10 @@ def apply_strict_pipeline_filters(
         if 0 < ml < min_ml:
             stats["dropped_small_ml"] += 1
             stats["excluded_rows"].append({"name": name, "reason": f"حجم صغير جداً ({ml} مل)"})
-            excluded_reasons[idx] = f"حجم صغير جداً ({ml} مل)"
+            excluded_reasons[original_idx] = f"حجم صغير جداً ({ml} مل)"
             continue
 
-        keep_idx.append(idx)
+        keep_idx.append(original_idx)
 
     # FIX: Relaxed Constraints — Zero Data Loss: لا نحذف الصفوف افتراضياً، نضيف سبب الاستبعاد فقط.
     if keep_excluded:
@@ -188,12 +190,13 @@ def format_mahwous_description(product_data: dict) -> str:
     
     return "\n".join(lines)
 
+# ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
 def validate_export_product_dataframe(df: pd.DataFrame) -> Tuple[bool, List[str]]:
     issues: List[str] = []
     if df is None or df.empty:
         return False, ["لا توجد بيانات للتحقق أو التصدير."]
 
-    for i, (_, row) in enumerate(df.iterrows()):
+    for i, row in enumerate(df.to_dict('records')):
         name = (
             str(row.get("منتج_المنافس", "")).strip()
             or str(row.get("المنتج", "")).strip()
@@ -201,7 +204,7 @@ def validate_export_product_dataframe(df: pd.DataFrame) -> Tuple[bool, List[str]
             or str(row.get("اسم المنتج", "")).strip()
         )
         price = _safe_float(
-            row.get("سعر_المنافس", row.get("سعر المنافس", row.get("السعر", 0)))
+            row.get("سعر_المنافس", row.get("سعر المنتج", row.get("السعر", 0)))
         )
         if not name or name.lower() in ("nan", "none"):
             issues.append(f"صف {i + 1}: اسم المنتج فارغ")

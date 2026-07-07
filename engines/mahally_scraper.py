@@ -190,7 +190,7 @@ class MahallyScraper:
 
         # أولاً: عدد المنتجات المتوقع
         try:
-            r0 = requests.post(
+            r0 = self.session.post(
                 ALGOLIA_API_URL, headers=ALGOLIA_HEADERS,
                 json={"query": "", "hitsPerPage": 0,
                       "facetFilters": [f"store_id:{store_id}"]},
@@ -242,7 +242,7 @@ class MahallyScraper:
 
         for attempt in range(3):
             try:
-                resp = requests.post(
+                resp = self.session.post(
                     ALGOLIA_API_URL, headers=ALGOLIA_HEADERS,
                     json={
                         "query": "", "hitsPerPage": HITS_PER_PAGE, "page": 0,

@@ -272,7 +272,7 @@ class CompetitorIntelligence:
         if our_catalog_df is None or (pd and isinstance(our_catalog_df, pd.DataFrame) and our_catalog_df.empty):
             return [], 0
 
-        # بناء بصمات منتجاتنا
+        # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ vectorized ops
         our_fingerprints = set()
         name_col = None
         for c in our_catalog_df.columns:
@@ -283,13 +283,18 @@ class CompetitorIntelligence:
         if not name_col:
             name_col = our_catalog_df.columns[0]
 
-        for _, row in our_catalog_df.iterrows():
-            name = str(row.get(name_col, ""))
-            brand = ""
-            for bc in our_catalog_df.columns:
-                if any(k in str(bc).lower() for k in ("ماركة", "brand", "علامة")):
-                    brand = str(row.get(bc, ""))
-                    break
+        brand_col = None
+        for bc in our_catalog_df.columns:
+            if any(k in str(bc).lower() for k in ("ماركة", "brand", "علامة")):
+                brand_col = bc
+                break
+
+        names = our_catalog_df[name_col].fillna("").astype(str).tolist()
+        brands = (
+            our_catalog_df[brand_col].fillna("").astype(str).tolist()
+            if brand_col else [""] * len(names)
+        )
+        for name, brand in zip(names, brands):
             fp = _fingerprint(name, brand)
             if fp and len(fp) > 5:
                 our_fingerprints.add(fp)

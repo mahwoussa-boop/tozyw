@@ -587,7 +587,7 @@ async def fetch_product(
                     try:
                         if resp.status == 200 and "json" in resp.headers.get("Content-Type", ""):
                             data = await resp.json(content_type=None)
-                            prod = data.get("product", data)
+                            prod = data.get("product", data) if isinstance(data, dict) else data
                             row  = extract_product(prod, store_url)
                             if _has_valid_price(row):
                                 return row
@@ -607,7 +607,7 @@ async def fetch_product(
                 ) as resp:
                     if resp.status == 200 and "json" in resp.headers.get("Content-Type", ""):
                         data = await resp.json(content_type=None)
-                        prod = data.get("product", data)
+                        prod = data.get("product", data) if isinstance(data, dict) else data
                         row  = extract_product(prod, store_url)
                         if row:
                             return row
@@ -1136,10 +1136,10 @@ async def scrape_one_store(
                         handle = prod.get("handle", "")
                         prod_url = f"{base}/products/{handle}" if handle else ""
                         images = prod.get("images", [])
-                        img = str(images[0].get("src", "")) if images else ""
+                        img = str(images[0].get("src", "")) if images and isinstance(images[0], dict) else (str(images[0]) if images else "")
                         # كل صور المنتج من Shopify (بترتيب العرض) — الرئيسية أولاً.
                         image_urls = [
-                            str(i.get("src", "")) for i in images if i.get("src")
+                            str(i.get("src", "")) if isinstance(i, dict) else str(i) for i in images if (isinstance(i, dict) and i.get("src")) or (isinstance(i, str) and i)
                         ]
                         row = extract_product(
                             {"name": name, "price": price, "url": prod_url,

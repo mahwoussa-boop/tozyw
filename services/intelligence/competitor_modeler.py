@@ -10,10 +10,12 @@
 """
 from __future__ import annotations
 
+from core.product_entity import _utcnow
+
 import json
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from infrastructure.db_manager import DatabaseManager
@@ -45,7 +47,7 @@ class CompetitorProfile:
     min_price_ratio: float = 1.0
     max_price_ratio: float = 1.0
     consistency_score: float = 1.0
-    last_updated: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict[str, Any]:
         """يحوّل الملف التعريفي إلى قاموس قابل للتسلسل (JSON-safe)."""
@@ -187,7 +189,7 @@ class CompetitorBehaviorModeler:
 
         min_ratio = min(ratios)
         max_ratio = max(ratios)
-        now = datetime.utcnow()
+        now = _utcnow()
 
         profile = CompetitorProfile(
             store_name=store_name,
@@ -240,7 +242,8 @@ class CompetitorBehaviorModeler:
 
         # تجميع الأسعار حسب المنافس
         store_pairs: dict[str, list[tuple[float, float]]] = {}
-        for _, row in df.iterrows():
+        # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+        for row in df.to_dict('records'):
             store = str(row[store_col])
             our_price = float(row[our_price_col])
             their_price = float(row[their_price_col])

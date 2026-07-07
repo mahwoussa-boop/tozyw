@@ -316,7 +316,8 @@ class AIDecisionRepository:
         """يسجّل قرار المستخدم (approved/rejected/modified) مع الوقت."""
         if action not in ("approved", "rejected", "modified"):
             raise ValueError(f"إجراء غير صالح: {action!r}")
-        now = datetime.utcnow().isoformat(timespec="seconds")
+        from core.product_entity import _utcnow
+        now = _utcnow().isoformat(timespec="seconds")
         self._db.execute(
             """UPDATE ai_decisions_log
                SET user_action = ?, user_price = ?, user_note = ?,
@@ -464,4 +465,5 @@ class AIDecisionRepository:
     @staticmethod
     def new_batch_id() -> str:
         """يولّد معرّف دفعة فريد."""
-        return f"batch_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        from core.product_entity import _utcnow
+        return f"batch_{_utcnow().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"

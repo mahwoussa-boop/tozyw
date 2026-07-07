@@ -160,7 +160,7 @@ def diagnose_ai_providers() -> dict:
                 "contents": [{"parts": [{"text": "test"}]}],
                 "generationConfig": {"maxOutputTokens": 5}
             }
-            r = requests.post(f"{_GU}?key={key}", json=payload, timeout=15)
+            r = requests.post(_GU, json=payload, headers={"x-goog-api-key": key}, timeout=15)
             detail = _http_error_detail(r) if r.status_code != 200 else ""
             base = {"key": i+1, "status_code": r.status_code, "detail": detail}
             if r.status_code == 200:
@@ -365,7 +365,7 @@ def _call_gemini(prompt, system="", grounding=False, temperature=0.3, max_tokens
         if not key:
             continue
         try:
-            r = _GEMINI_SESSION.post(f"{_GU}?key={key}", json=payload, timeout=(5, 45))
+            r = _GEMINI_SESSION.post(_GU, json=payload, headers={"x-goog-api-key": key}, timeout=(5, 45))
             if r.status_code == 200:
                 data = r.json()
                 if data.get("candidates"):
@@ -651,7 +651,7 @@ def gemini_chat(message, history=None, system_extra=""):
     for key in GEMINI_API_KEYS:
         if not key: continue
         try:
-            r = requests.post(f"{_GU}?key={key}", json=payload, timeout=40)
+            r = requests.post(_GU, json=payload, headers={"x-goog-api-key": key}, timeout=40)
             if r.status_code == 200:
                 data = r.json()
                 if data.get("candidates"):

@@ -35,6 +35,9 @@ class DatabaseManager:
         self._wal: bool = wal
         self._local = threading.local()
         self._lock = threading.Lock()
+        # تتبع كل الاتصالات المُنشأة لتنظيف آمن عند التدمير (تفادي ResourceWarning).
+        self._all_conns: list[sqlite3.Connection] = []
+        self._conns_lock = threading.Lock()
 
     @property
     def db_path(self) -> str:
@@ -58,6 +61,8 @@ class DatabaseManager:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=30000")
+        with self._conns_lock:
+            self._all_conns.append(conn)
         return conn
 
     def connection(self) -> sqlite3.Connection:
@@ -65,9 +70,28 @@ class DatabaseManager:
         conn = getattr(self._local, "conn", None)
         if conn is None:
             with self._lock:
-                conn = self._new_connection()
-                self._local.conn = conn
+                # تحقق ثانٍ داخل القفل لتجنب race condition
+                conn = getattr(self._local, "conn", None)
+                if conn is None:
+                    conn = self._new_connection()
+                    self._local.conn = conn
         return conn
+
+    def is_connection_closed(self) -> bool:
+        """هل اتصال الخيط الحالي مغلق أو غير موجود؟"""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return True
+        try:
+            conn.execute("SELECT 1")
+            return False
+        except sqlite3.ProgrammingError:
+            return True
+
+    def reset_connection(self) -> sqlite3.Connection:
+        """يغلق اتصال الخيط الحالي (إن وُجد) ويُنشئ واحداً جديداً."""
+        self.close()
+        return self.connection()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -77,7 +101,11 @@ class DatabaseManager:
             yield conn
             conn.commit()
         except Exception as exc:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except sqlite3.ProgrammingError:
+                # الاتصال مغلق — لا شيء نستطيع فعله
+                pass
             raise RepositoryError("فشلت المعاملة وتمّ التراجع", error=str(exc)) from exc
 
     def execute(self, sql: str, params: _Params = ()) -> sqlite3.Cursor:
@@ -107,8 +135,16 @@ class DatabaseManager:
         return row is not None
 
     def close(self) -> None:
-        """يغلق اتصال الخيط الحالي إن وُجد."""
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            conn.close()
-            self._local.conn = None
+        """يغلق جميع الاتصالات المفتوحة (بغضّ النظر عن الخيط) لتفادي ResourceWarning."""
+        with self._conns_lock:
+            for conn in self._all_conns:
+                try:
+                    conn.close()
+                except sqlite3.ProgrammingError:
+                    pass
+            self._all_conns.clear()
+        self._local.conn = None
+
+    def __del__(self) -> None:
+        """تنظيف عند التدمير: يغلق كل الاتصالات لتفادي ResourceWarning."""
+        self.close()

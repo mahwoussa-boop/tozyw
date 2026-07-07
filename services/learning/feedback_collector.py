@@ -231,7 +231,8 @@ class FeedbackCollector:
         record_id = uuid.uuid4().hex[:12]
         deviation = compute_deviation(ai_price, user_price)
         tier = compute_price_tier(ai_price)
-        now = datetime.utcnow()
+        from core.product_entity import _utcnow
+        now = _utcnow()
 
         fb = FeedbackRecord(
             record_id=record_id,
@@ -279,7 +280,8 @@ class FeedbackCollector:
         Returns:
             إحصائيات الدقة الشاملة.
         """
-        cutoff = (datetime.utcnow() - timedelta(days=window_days)).isoformat()
+        from core.product_entity import _utcnow
+        cutoff = (_utcnow() - timedelta(days=window_days)).isoformat()
 
         rows = self._db.query(
             "SELECT user_action, deviation_pct, brand FROM feedback_records "

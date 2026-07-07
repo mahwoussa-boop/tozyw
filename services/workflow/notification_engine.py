@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from core.product_entity import _utcnow
 from infrastructure.db_manager import DatabaseManager
 
 
@@ -99,7 +100,7 @@ class NotificationEngine:
             severity=severity,
             category=category,
             data=data or {},
-            created_at=datetime.utcnow(),
+            created_at=_utcnow(),
         )
         self._db.execute("""
             INSERT INTO notifications
@@ -137,7 +138,7 @@ class NotificationEngine:
         return [self._row_to_notif(r) for r in rows]
 
     def mark_read(self, notif_id: str) -> bool:
-        now = datetime.utcnow().isoformat()
+        now = _utcnow().isoformat()
         self._db.execute(
             "UPDATE notifications SET read = 1, read_at = ? WHERE notif_id = ? AND read = 0",
             (now, notif_id))
@@ -146,7 +147,7 @@ class NotificationEngine:
 
     def mark_all_read(self) -> int:
         before = self.unread_count()
-        now = datetime.utcnow().isoformat()
+        now = _utcnow().isoformat()
         self._db.execute("UPDATE notifications SET read = 1, read_at = ? WHERE read = 0", (now,))
         return before
 
@@ -155,7 +156,7 @@ class NotificationEngine:
         return int(rows[0]["cnt"]) if rows else 0
 
     def delete_old(self, *, days: int = 30) -> int:
-        cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+        cutoff = (_utcnow() - timedelta(days=days)).isoformat()
         before = self._db.query("SELECT COUNT(*) as cnt FROM notifications WHERE created_at < ?", (cutoff,))
         count = int(before[0]["cnt"]) if before else 0
         self._db.execute("DELETE FROM notifications WHERE created_at < ?", (cutoff,))
@@ -163,7 +164,7 @@ class NotificationEngine:
 
     def generate_daily_digest(self) -> str:
         """يولّد ملخصاً يومياً بالعربية."""
-        today = datetime.utcnow().date().isoformat()
+        today = _utcnow().date().isoformat()
         rows = self._db.query(
             "SELECT severity, COUNT(*) as cnt FROM notifications WHERE created_at >= ? GROUP BY severity",
             (today,))

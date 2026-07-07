@@ -6,7 +6,7 @@ with few-shot + semantic guard, writes:
   - data/reconcile/review_ai_decisions.jsonl (learning log)
   - data/reconcile/review_ai_progress.log    (monitorable)
 """
-import pickle, sys, time, datetime
+import json, sys, time, datetime
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -19,7 +19,7 @@ from ui.review_ai import (classify_rows, build_decision_records, append_jsonl,
 
 RECON = Path(DATA_DIR) / "reconcile"
 PROG = RECON / "review_ai_progress.log"
-CACHE = RECON / "review_ai_cache.pkl"
+CACHE = RECON / "review_ai_cache.json"
 
 
 def log(msg):
@@ -33,20 +33,26 @@ class DiskCache:
     def __init__(self, path):
         self.path = Path(path); self.data = {}; self.dirty = 0
         if self.path.exists():
-            try: self.data = pickle.loads(self.path.read_bytes())
-            except Exception: self.data = {}
+            try:
+                with open(self.path, "r", encoding="utf-8") as f:
+                    self.data = json.load(f)
+            except Exception:
+                self.data = {}
     def get(self, key): return self.data.get(key)
     def set(self, key, value):
         self.data[key] = value; self.dirty += 1
         if self.dirty >= 40: self.flush()
     def flush(self):
         if self.dirty:
-            self.path.write_bytes(pickle.dumps(self.data)); self.dirty = 0
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, ensure_ascii=False)
+            self.dirty = 0
 
 
 def main():
     PROG.unlink(missing_ok=True)
-    snap = pickle.load(open(Path(DATA_DIR) / "ui_session.pkl", "rb"))
+    with open(Path(DATA_DIR) / "ui_session.json", "r", encoding="utf-8") as f:
+        snap = json.load(f)
     mdf = snap["missing_df"]
     rows = mdf[mdf["مستوى_الثقة"].astype(str) == "review"].to_dict("records")
     total = len(rows)

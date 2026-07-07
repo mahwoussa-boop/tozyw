@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from core.product_entity import _utcnow
+
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -61,7 +63,7 @@ class TaskScheduler:
             معرّف المهمة (12 حرف hex).
         """
         job_id = uuid.uuid4().hex[:12]
-        now = datetime.utcnow()
+        now = _utcnow()
         job: dict[str, Any] = {
             "job_id": job_id,
             "name": name,
@@ -189,7 +191,7 @@ class TaskScheduler:
         try:
             job["func"]()
             elapsed_ms = round((time.monotonic() - start_time) * 1000, 2)
-            now = datetime.utcnow()
+            now = _utcnow()
             job["last_run"] = now
             job["next_run"] = now + timedelta(hours=job["interval_hours"])
             return {

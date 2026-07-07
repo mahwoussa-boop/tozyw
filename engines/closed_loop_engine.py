@@ -1252,12 +1252,13 @@ def run_closed_loop_matching(
 
         comp_rows: List[Dict[str, Any]] = []
 
-        for row_idx, comp_row in raw_comp_df.iterrows():
-            raw_name_val: str          = str(comp_row[name_col]).strip()
-            comp_price_val             = _clean_price(comp_row[price_col])
+        # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+        for comp_row in raw_comp_df.to_dict('records'):
+            raw_name_val: str          = str(comp_row.get(name_col, "")).strip()
+            comp_price_val             = _clean_price(comp_row.get(price_col))
             comp_sku_val: Optional[str] = (
-                str(comp_row[sku_col_comp]).strip()
-                if sku_col_comp and sku_col_comp in comp_row.index
+                str(comp_row.get(sku_col_comp, "")).strip()
+                if sku_col_comp and sku_col_comp in comp_row
                 else None
             )
 

@@ -25,7 +25,7 @@ SKIP_DIRS = {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache",
 # لاحقات/أنماط تُستثنى.
 SKIP_SUFFIX = (".pyc", ".pyo", ".db-shm", ".db-wal", ".zip", ".log")
 # كاشات قابلة لإعادة التوليد (تُستثنى لتخفيف الحجم).
-SKIP_NAMES = {"pricing_cache.pkl", "missing_cache.pkl", "match_cache_v22.db",
+SKIP_NAMES = {"pricing_cache.json", "missing_cache.json", "match_cache_v22.db",
               ".stop_requested"}
 DB_FILES = {"pricing_v18.db", "perfume_pricing.db"}
 

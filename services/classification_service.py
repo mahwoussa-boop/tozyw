@@ -136,6 +136,10 @@ def recover_uncovered_catalog(
         if isinstance(exc, pd.DataFrame) and len(exc.columns)
         else [COL_OUR_NAME, COL_OUR_PRICE, COL_DECISION]
     )
+    # ضمان وجود الأعمدة الأساسية حتى إذا اختلفت أعمدة القسم المستبعد
+    for _col in (COL_OUR_NAME, COL_OUR_PRICE, COL_DECISION):
+        if _col not in cols:
+            cols.append(_col)
     rec = pd.DataFrame({c: pd.Series([pd.NA] * len(uncovered)) for c in cols})
     rec[COL_OUR_NAME] = uncovered[ncol].astype(str).str.strip().to_numpy()
     if COL_OUR_PRICE in cols and COL_OUR_PRICE in our_df.columns:

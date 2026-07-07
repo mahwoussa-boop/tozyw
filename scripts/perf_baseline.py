@@ -5,14 +5,14 @@
   (ب) ``out_of_stock(limit=10000)`` + عدّادا (OOS/جديد) — صفحة «نفذت».
   (ج) ``check_and_prepare_brands(القسم المؤكَّد)``      — قسم المفقودات المفلتر.
 
-قراءة فقط تماماً: يقرأ ``ui_session.pkl`` ويشغّل ``SELECT`` ودوالّ خالصة —
+قراءة فقط تماماً: يقرأ ``ui_session.json`` ويشغّل ``SELECT`` ودوالّ خالصة —
 لا كتابة صفوف ولا إرسال ولا لمس للشبكة. يُطبَع كل زمن بالمللي ثانية (وسيط ٣ قياسات).
 
 الاستعمال:  ``.venv/Scripts/python.exe -m scripts.perf_baseline``
 """
 from __future__ import annotations
 
-import pickle
+import json
 import statistics
 import sys
 import time
@@ -41,9 +41,9 @@ def _time_ms(fn: Callable[[], Any], repeat: int = 3) -> tuple[float, Any]:
 
 
 def main() -> None:
-    snap_path = Path(DATA_DIR) / "ui_session.pkl"
-    with open(snap_path, "rb") as handle:
-        snap = pickle.load(handle)
+    snap_path = Path(DATA_DIR) / "ui_session.json"
+    with open(snap_path, "r", encoding="utf-8") as handle:
+        snap = json.load(handle)
     our_catalog = snap.get("our_catalog")
     missing_df = snap.get("missing_df")
 

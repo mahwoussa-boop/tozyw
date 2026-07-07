@@ -504,7 +504,9 @@ def ingest_comp_df(
         return out
     _rows = []      # (competitor, name, url, raw) in row order
     _indices = []   # parallel original row indices
-    for idx, row in comp_df.iterrows():
+    # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    for idx, row in enumerate(comp_df.to_dict('records')):
+        original_idx = comp_df.index[idx]
         try:
             name = str(row.get(name_col, "")).strip()
         except Exception:
@@ -526,7 +528,7 @@ def ingest_comp_df(
         except Exception:
             raw = {}
         _rows.append((competitor, name, url, raw))
-        _indices.append(int(idx))
+        _indices.append(int(original_idx))
     # Single executemany + one commit for the whole df instead of a commit
     # per row (≈22s → sub-second on the full 129K store). Rows are identical.
     ids = ledger.mark_ingested_batch(_rows)

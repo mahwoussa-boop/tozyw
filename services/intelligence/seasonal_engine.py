@@ -13,9 +13,11 @@
 """
 from __future__ import annotations
 
+from core.product_entity import _utcnow
+
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 
@@ -66,7 +68,7 @@ class SeasonalAlert:
     severity: str = "info"
     days_until: int = 0
     expected_impact_pct: float = 0.0
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 # ════════════════════════════════════════════════════════════════════

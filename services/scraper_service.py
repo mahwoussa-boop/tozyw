@@ -14,9 +14,10 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 
 from conf.constants import COMPETITORS_FILE, COMPETITOR_DB_PATH, PROJECT_ROOT
 from core.exceptions import PricingError, RepositoryError
@@ -25,22 +26,56 @@ from utils.data_paths import get_data_dir
 _STORE_ID_RE = re.compile(r"/stores/(\d+)")
 _SCRAPE_LOCK_TTL = 3 * 3600  # ثوانٍ — قفل أقدم من ذلك يُعدّ يتيماً فيُكسَر
 
+logger = logging.getLogger("scraper_service")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  توسيع Competitor ليدعم مصادر متعددة
+# ═══════════════════════════════════════════════════════════════════════════
 
 @dataclass(frozen=True)
 class Competitor:
-    """متجر منافس مُعرَّف محلياً."""
+    """متجر منافس مُعرَّف محلياً — يدعم مصادر متعددة."""
 
     name: str
     store_url: str
-    mahally_store_id: int
+    mahally_store_id: int = 0
     sitemap_url: str = ""
+    source: str = "mahally"  # mahally, noon, amazon_sa, jarir, extra, salla, global
+    source_config: Dict[str, Any] = field(default_factory=dict)
+    is_active: bool = True
+    last_scraped: str = ""
+    total_products: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name, "store_url": self.store_url,
             "sitemap_url": self.sitemap_url,
             "mahally_store_id": self.mahally_store_id,
+            "source": self.source,
+            "source_config": self.source_config,
+            "is_active": self.is_active,
+            "last_scraped": self.last_scraped,
+            "total_products": self.total_products,
         }
+
+    @property
+    def is_mahally(self) -> bool:
+        return self.source == "mahally" and self.mahally_store_id > 0
+
+    @property
+    def display_name(self) -> str:
+        source_labels = {
+            "mahally": "🛒",
+            "noon": "🌙",
+            "amazon_sa": "📦",
+            "jarir": "📚",
+            "extra": "⚡",
+            "salla": "🛍️",
+            "global": "🌍",
+        }
+        icon = source_labels.get(self.source, "🏪")
+        return f"{icon} {self.name}"
 
 
 def extract_store_id(url: str) -> Optional[int]:
@@ -49,16 +84,29 @@ def extract_store_id(url: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+#  ScraperService المُحدّث
+# ═══════════════════════════════════════════════════════════════════════════
+
 class ScraperService:
-    """خدمة كشط المنافسين وإدارة روابطهم."""
+    """خدمة كشط المنافسين وإدارة روابطهم — دعم متعدد المصادر."""
+
+    SUPPORTED_SOURCES = ["mahally", "noon", "amazon_sa", "jarir", "extra", "salla", "global"]
 
     def __init__(
         self,
         links_file: Path = COMPETITORS_FILE,
         competitor_db: Path = COMPETITOR_DB_PATH,
+        price_monitor_db: str = "data/price_monitor.db",
     ) -> None:
         self._file = Path(links_file)
         self._db = str(competitor_db)
+        self._price_monitor_db = price_monitor_db
+        self._price_monitor = None
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  إدارة المنافسين (JSON)
+    # ═══════════════════════════════════════════════════════════════════
 
     def _load_raw(self) -> list[dict[str, Any]]:
         if not self._file.exists():
@@ -77,150 +125,396 @@ class ScraperService:
             json.dump(data, handle, ensure_ascii=False, indent=2)
         tmp.replace(self._file)
 
-    def list_competitors(self) -> list[Competitor]:
-        """يسرد المتاجر المُعرَّفة."""
+    def list_competitors(self, source: Optional[str] = None) -> list[Competitor]:
+        """يسرد المتاجر المُعرَّفة. يمكن تصفية حسب المصدر."""
         out: list[Competitor] = []
         for entry in self._load_raw():
-            sid = entry.get("mahally_store_id")
-            if sid:
-                out.append(Competitor(
-                    name=entry.get("name", f"store_{sid}"),
-                    store_url=entry.get("store_url", ""),
-                    mahally_store_id=int(sid),
-                    sitemap_url=entry.get("sitemap_url", ""),
-                ))
+            sid = entry.get("mahally_store_id", 0)
+            src = entry.get("source", "mahally")
+            if source and src != source:
+                continue
+            if src == "mahally" and not sid:
+                continue
+            out.append(Competitor(
+                name=entry.get("name", f"store_{sid}"),
+                store_url=entry.get("store_url", ""),
+                mahally_store_id=int(sid) if sid else 0,
+                sitemap_url=entry.get("sitemap_url", ""),
+                source=src,
+                source_config=entry.get("source_config", {}),
+                is_active=entry.get("is_active", True),
+                last_scraped=entry.get("last_scraped", ""),
+                total_products=entry.get("total_products", 0),
+            ))
         return out
 
-    def list_unlinked(self) -> list[dict[str, Any]]:
-        """منافسون مُعرَّفون **بلا** ``mahally_store_id`` (يحتاجون رابط mahally للكشط).
+    def list_sources(self) -> list[str]:
+        """قائمة المصادر المُعرَّفة في ملف المنافسين."""
+        sources = set()
+        for entry in self._load_raw():
+            sources.add(entry.get("source", "mahally"))
+        return sorted(sources)
 
-        يُعيد ``[{"name", "store_url"}]`` كي تُظهرهم الواجهة بلون مميّز وتنبّه أنهم
-        يحتاجون كشطاً يدوياً. خالص (قراءة JSON فقط).
-        """
+    def list_unlinked(self) -> list[dict[str, Any]]:
+        """منافسون مُعرَّفون **بلا** مصدر كشط."""
         return [
-            {"name": e.get("name", ""), "store_url": e.get("store_url", "")}
+            {"name": e.get("name", ""), "store_url": e.get("store_url", ""), "source": e.get("source", "mahally")}
             for e in self._load_raw()
-            if not e.get("mahally_store_id")
+            if not e.get("mahally_store_id") and e.get("source", "mahally") == "mahally"
         ]
 
-    def add_competitor(self, name: str, url: str) -> Competitor:
-        """يضيف متجراً (يستخرج المعرّف من الرابط، يمنع التكرار، يحفظ)."""
-        store_id = extract_store_id(url)
-        if not store_id:
-            raise PricingError("رابط غير صالح — استخدم mahally.com/stores/ID")
+    def add_competitor(self, name: str, url: str, source: str = "mahally",
+                       source_config: Optional[Dict[str, Any]] = None) -> Competitor:
+        """يضيف متجراً (يدعم مصادر متعددة)."""
         if not (name or "").strip():
             raise PricingError("اسم المتجر مطلوب")
         data = self._load_raw()
-        if any(e.get("mahally_store_id") == store_id for e in data):
-            raise PricingError(f"المتجر موجود مسبقاً (#{store_id})")
-        competitor = Competitor(name.strip(), url.strip(), store_id)
+        if any(e.get("name") == name.strip() for e in data):
+            raise PricingError(f"المتجر موجود مسبقاً: {name}")
+        store_id = 0
+        if source == "mahally":
+            store_id = extract_store_id(url) or 0
+            if not store_id:
+                raise PricingError("رابط غير صالح لـ Mahally — استخدم mahally.com/stores/ID")
+            if any(e.get("mahally_store_id") == store_id for e in data):
+                raise PricingError(f"المتجر موجود مسبقاً (#{store_id})")
+        competitor = Competitor(
+            name=name.strip(), store_url=url.strip(), mahally_store_id=store_id,
+            source=source, source_config=source_config or {},
+        )
         data.append(competitor.to_dict())
         self._save_raw(data)
         return competitor
 
-    def remove_competitor(self, store_id: int) -> bool:
-        """يحذف متجراً بمعرّفه. يعيد True إن حُذف."""
+    def add_noon_competitor(self, name: str, search_term: str) -> Competitor:
+        return self.add_competitor(name, "", "noon", {"search_term": search_term, "category": "beauty-and-health"})
+
+    def add_amazon_competitor(self, name: str, search_term: str, marketplace: str = "sa") -> Competitor:
+        return self.add_competitor(name, "", "amazon_sa", {"search_term": search_term, "marketplace": marketplace})
+
+    def add_salla_competitor(self, name: str, store_domain: str, category: str = "") -> Competitor:
+        return self.add_competitor(name, store_domain, "salla", {"store_domain": store_domain, "category": category})
+
+    def remove_competitor(self, name: str) -> bool:
         data = self._load_raw()
-        kept = [e for e in data if e.get("mahally_store_id") != store_id]
+        kept = [e for e in data if e.get("name") != name and e.get("mahally_store_id") != name]
         if len(kept) == len(data):
             return False
         self._save_raw(kept)
         return True
 
-    def _scraper(self) -> Any:
-        """يحمّل MahallyScraper كسولاً (استيراد من جذر المشروع)."""
+    def update_competitor_stats(self, name: str, total_products: int, last_scraped: str = ""):
+        data = self._load_raw()
+        for entry in data:
+            if entry.get("name") == name:
+                entry["total_products"] = total_products
+                entry["last_scraped"] = last_scraped or datetime.now().isoformat()
+                break
+        self._save_raw(data)
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  الكشط — دعم متعدد المصادر
+    # ═══════════════════════════════════════════════════════════════════
+
+    def _mahally_scraper(self) -> Any:
         if str(PROJECT_ROOT) not in sys.path:
             sys.path.insert(0, str(PROJECT_ROOT))
-        try:
-            from engines.mahally_scraper import MahallyScraper  # type: ignore
+        from engines.mahally_scraper import MahallyScraper
+        return MahallyScraper(db_path=self._db)
 
-            return MahallyScraper(db_path=self._db)
-        except Exception as exc:  # pragma: no cover - يحتاج المحرّك
-            raise RepositoryError("تعذّر تحميل محرّك محلي", error=str(exc)) from exc
+    def _unified_scraper(self) -> Any:
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from engines.unified_competitor_scraper import UnifiedScraper
+        return UnifiedScraper()
+
+    def _get_price_monitor(self):
+        if self._price_monitor is None:
+            if str(PROJECT_ROOT) not in sys.path:
+                sys.path.insert(0, str(PROJECT_ROOT))
+            from engines.price_monitor import PriceMonitor, ConsoleNotification, FileNotification
+            self._price_monitor = PriceMonitor(db_path=self._price_monitor_db)
+            self._price_monitor.add_channel(ConsoleNotification())
+            self._price_monitor.add_channel(FileNotification())
+        return self._price_monitor
 
     def validate_store(self, store_id: int) -> dict[str, Any]:
-        """يتحقّق من متجر عبر MahallyScraper.get_store_info (شبكي)."""
-        return self._scraper().get_store_info(store_id)
+        return self._mahally_scraper().get_store_info(store_id)
 
-    def scrape_and_save(self, store_id: int, name: str) -> int:
-        """يكشط متجراً ويحفظه في قاعدة المنافسين (شبكي). يعيد عدد المنتجات."""
-        scraper = self._scraper()
-        products = scraper.scrape_store(store_id, name)
+    def scrape_and_save(self, competitor: Competitor) -> int:
+        """يكشط متجراً حسب مصدره ويحفظه."""
+        if competitor.source == "mahally" and competitor.mahally_store_id:
+            return self._scrape_mahally(competitor)
+        elif competitor.source in ("noon", "amazon_sa", "jarir", "extra"):
+            return self._scrape_unified(competitor)
+        elif competitor.source == "salla":
+            return self._scrape_salla(competitor)
+        elif competitor.source == "global":
+            return self._scrape_global(competitor)
+        else:
+            logger.warning("Unsupported source for %s: %s", competitor.name, competitor.source)
+            return 0
+
+    def _scrape_mahally(self, competitor: Competitor) -> int:
+        scraper = self._mahally_scraper()
+        products = scraper.scrape_store(competitor.mahally_store_id, competitor.name)
         if not products:
             return 0
-        return scraper.save_to_db(products, name)
+        count = scraper.save_to_db(products, competitor.name)
+        self.update_competitor_stats(competitor.name, count)
+        return count
 
-    def scraped_stats(self) -> dict[str, dict[str, Any]]:
-        """عدد المنتجات وآخر تحديث لكل متجر من قاعدة المنافسين.
+    def _scrape_unified(self, competitor: Competitor) -> int:
+        scraper = self._unified_scraper()
+        config = competitor.source_config or {}
+        products = scraper.scrape(
+            source=competitor.source,
+            category=config.get("category", ""),
+            pages=config.get("pages", 1),
+            search=config.get("search_term", config.get("query", "")),
+        )
+        if not products:
+            return 0
+        count = self._save_unified_products(products, competitor.name)
+        self.update_competitor_stats(competitor.name, count)
+        try:
+            self._get_price_monitor().process_products(products)
+        except Exception as exc:
+            logger.warning("Price monitoring failed: %s", exc)
+        return count
 
-        آمن تماماً: قاعدة غائبة/جدول مفقود ⇒ ``{}``. استعلام تجميعي واحد خفيف
-        (``GROUP BY competitor``) — لا يثقل الصفحة.
-        """
+    def _scrape_salla(self, competitor: Competitor) -> int:
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from engines.salla_scraper import SallaStoreScraper
+        config = competitor.source_config or {}
+        scraper = SallaStoreScraper(store_domain=config.get("store_domain", competitor.store_url), delay=1.5)
+        products = scraper.scrape(category=config.get("category", ""), pages=config.get("pages", 1))
+        if not products:
+            return 0
+        count = self._save_unified_products(products, competitor.name)
+        self.update_competitor_stats(competitor.name, count)
+        return count
+
+    def _scrape_global(self, competitor: Competitor) -> int:
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from engines.global_scraper import AmazonScraper, FragranceNetScraper
+        config = competitor.source_config or {}
+        source_type = config.get("global_source", "amazon")
+        if source_type == "amazon":
+            scraper = AmazonScraper(marketplace=config.get("marketplace", "sa"))
+        elif source_type == "fragrancenet":
+            scraper = FragranceNetScraper()
+        else:
+            return 0
+        products = scraper.scrape(search=config.get("search_term", ""), pages=config.get("pages", 1))
+        if not products:
+            return 0
+        count = self._save_unified_products(products, competitor.name)
+        self.update_competitor_stats(competitor.name, count)
+        return count
+
+    def _save_unified_products(self, products: List[Any], competitor_name: str) -> int:
         import sqlite3
+        saved = 0
+        with sqlite3.connect(self._db) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS competitor_products_store (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    competitor TEXT NOT NULL,
+                    product_name TEXT NOT NULL,
+                    price REAL NOT NULL,
+                    original_price REAL,
+                    currency TEXT DEFAULT 'SAR',
+                    image_url TEXT,
+                    product_url TEXT,
+                    brand TEXT,
+                    category TEXT,
+                    sku TEXT,
+                    description TEXT,
+                    availability INTEGER DEFAULT 1,
+                    rating_count INTEGER DEFAULT 0,
+                    rating_avg REAL,
+                    first_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    raw_data TEXT
+                )
+            """)
+            for product in products:
+                try:
+                    conn.execute("""
+                        INSERT OR REPLACE INTO competitor_products_store
+                        (competitor, product_name, price, original_price, currency,
+                         image_url, product_url, brand, category, sku, description,
+                         availability, rating_count, rating_avg, updated_at, raw_data)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                    """, (
+                        competitor_name,
+                        getattr(product, 'name', '')[:300],
+                        getattr(product, 'price', 0),
+                        getattr(product, 'original_price', 0),
+                        getattr(product, 'currency', 'SAR'),
+                        getattr(product, 'image', '')[:500],
+                        getattr(product, 'url', '')[:500],
+                        getattr(product, 'brand', '')[:100],
+                        getattr(product, 'category', '')[:100],
+                        getattr(product, 'sku', '')[:100],
+                        getattr(product, 'description', '')[:500],
+                        int(getattr(product, 'in_stock', True)),
+                        getattr(product, 'rating_count', 0),
+                        getattr(product, 'rating_avg', None),
+                        json.dumps(getattr(product, 'raw', {}), default=str)[:2000],
+                    ))
+                    saved += 1
+                except Exception as exc:
+                    logger.debug("Save product error: %s", exc)
+            conn.commit()
+        return saved
 
+    # ═══════════════════════════════════════════════════════════════════
+    #  إحصائيات واستعلامات
+    # ═══════════════════════════════════════════════════════════════════
+
+    def scraped_stats(self, source: Optional[str] = None) -> dict[str, dict[str, Any]]:
+        import sqlite3
         if not Path(self._db).exists():
             return {}
         try:
             con = sqlite3.connect(self._db)
             try:
-                rows = con.execute(
-                    "SELECT competitor, COUNT(*), MAX(updated_at) "
-                    "FROM competitor_products_store GROUP BY competitor"
-                ).fetchall()
+                sql = "SELECT competitor, COUNT(*), MAX(updated_at) FROM competitor_products_store"
+                if source:
+                    sql += " WHERE competitor LIKE ?"
+                    rows = con.execute(sql + " GROUP BY competitor", (f"{source}_%",)).fetchall()
+                else:
+                    rows = con.execute(sql + " GROUP BY competitor").fetchall()
             finally:
                 con.close()
         except Exception:
             return {}
-        return {
-            str(name): {"count": int(cnt), "last": str(last or "")}
-            for name, cnt, last in rows
-        }
+        return {str(name): {"count": int(cnt), "last": str(last or "")} for name, cnt, last in rows}
 
-    def _ensure_schema(self) -> None:
-        """يضمن عمود ``availability`` وجدول ``scrape_runs`` (ترقية idempotent).
-
-        يجعل ميزتَي «جديد/نفذت» تعملان فوراً دون انتظار كشطة جديدة. additive
-        وآمن تماماً (يطابق نمط الترقية في ``MahallyScraper.save_to_db``).
-        """
-        if getattr(self, "_schema_ok", False) or not Path(self._db).exists():
-            return
+    def source_stats(self) -> dict[str, dict[str, Any]]:
         import sqlite3
-
+        if not Path(self._db).exists():
+            return {}
+        stats = {}
+        for src in self.SUPPORTED_SOURCES:
+            stats[src] = {"competitors": 0, "products": 0, "last_scraped": ""}
+        for src in self.list_sources():
+            stats[src]["competitors"] = len(self.list_competitors(source=src))
         try:
             con = sqlite3.connect(self._db)
             try:
-                cols = [
-                    r[1] for r in con.execute(
-                        "PRAGMA table_info(competitor_products_store)"
-                    )
-                ]
+                rows = con.execute("SELECT competitor, COUNT(*) FROM competitor_products_store GROUP BY competitor").fetchall()
+                for name, cnt in rows:
+                    for src in self.SUPPORTED_SOURCES:
+                        if str(name).startswith(f"{src}_") or str(name) in [c.name for c in self.list_competitors(source=src)]:
+                            stats[src]["products"] += cnt
+            finally:
+                con.close()
+        except Exception:
+            pass
+        return stats
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  كشط جميع المتاجر
+    # ═══════════════════════════════════════════════════════════════════
+
+    def scrape_all(self, progress_cb: Optional[Any] = None, sources: Optional[List[str]] = None) -> dict[str, int]:
+        lock = os.path.join(get_data_dir(), ".scrape.lock")
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            age = time.time() - os.path.getmtime(lock)
+            if age <= _SCRAPE_LOCK_TTL:
+                raise PricingError(f"⏳ كشط آخر قيد التشغيل منذ {int(age // 60)} دقيقة — انتظر انتهاءه.")
+            logger.warning("كسر قفل كشط يتيم (عمر %.0f دقيقة): %s", age / 60, lock)
+            os.remove(lock)
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, f"{os.getpid()},{time.time():.0f}".encode())
+        os.close(fd)
+        try:
+            comps = self.list_competitors()
+            if sources:
+                comps = [c for c in comps if c.source in sources and c.is_active]
+            else:
+                comps = [c for c in comps if c.is_active]
+            results: dict[str, int] = {}
+            for i, comp in enumerate(comps):
+                if progress_cb is not None:
+                    progress_cb(i, len(comps), comp.name)
+                try:
+                    results[comp.name] = self.scrape_and_save(comp)
+                except Exception as exc:
+                    logger.error("Scrape failed for %s: %s", comp.name, exc)
+                    results[comp.name] = -1
+            return results
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  دعم Price Monitor (إشعارات)
+    # ═══════════════════════════════════════════════════════════════════
+
+    def set_price_alert(self, product_name: str, target_price: float, sources: List[str] = None) -> bool:
+        try:
+            monitor = self._get_price_monitor()
+            monitor.monitor_product(product_name, sources or [], target_price)
+            return True
+        except Exception as exc:
+            logger.error("Set price alert failed: %s", exc)
+            return False
+
+    def get_price_changes(self, days: int = 7) -> str:
+        try:
+            monitor = self._get_price_monitor()
+            return monitor.generate_report(days=days)
+        except Exception as exc:
+            logger.error("Generate report failed: %s", exc)
+            return ""
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  الأساليب القديمة (التوافق العكسي)
+    # ═══════════════════════════════════════════════════════════════════
+
+    def scrape_and_save_mahally(self, store_id: int, name: str) -> int:
+        comp = Competitor(name=name, store_url="", mahally_store_id=store_id, source="mahally")
+        return self._scrape_mahally(comp)
+
+    # ═══════════════════════════════════════════════════════════════════
+    #  بقية الدوال (new_products, out_of_stock, إلخ)
+    # ═══════════════════════════════════════════════════════════════════
+
+    def _ensure_schema(self) -> None:
+        if getattr(self, "_schema_ok", False) or not Path(self._db).exists():
+            return
+        import sqlite3
+        try:
+            con = sqlite3.connect(self._db)
+            try:
+                cols = [r[1] for r in con.execute("PRAGMA table_info(competitor_products_store)")]
                 if cols and "availability" not in cols:
-                    con.execute(
-                        "ALTER TABLE competitor_products_store "
-                        "ADD COLUMN availability INTEGER DEFAULT 1"
-                    )
-                con.execute(
-                    "CREATE TABLE IF NOT EXISTS scrape_runs ("
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT, competitor TEXT NOT NULL, "
-                    "run_at TEXT NOT NULL, total_seen INTEGER DEFAULT 0, "
-                    "new_count INTEGER DEFAULT 0, oos_count INTEGER DEFAULT 0)"
-                )
+                    con.execute("ALTER TABLE competitor_products_store ADD COLUMN availability INTEGER DEFAULT 1")
+                con.execute("""
+                    CREATE TABLE IF NOT EXISTS scrape_runs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, competitor TEXT NOT NULL,
+                        run_at TEXT NOT NULL, total_seen INTEGER DEFAULT 0,
+                        new_count INTEGER DEFAULT 0, oos_count INTEGER DEFAULT 0)
+                """)
                 con.commit()
             finally:
                 con.close()
             self._schema_ok = True
         except Exception as exc:
-            logging.getLogger("scraper_service").warning(
-                "تعذّر تهيئة مخطط قاعدة الكشط: %s", exc,
-            )
+            logger.warning("تعذّر تهيئة مخطط قاعدة الكشط: %s", exc)
 
     def _query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
-        """تنفيذ استعلام قراءة آمن على قاعدة المنافسين ⇒ قائمة قواميس.
-
-        آمن تماماً: قاعدة/جدول مفقود أو أي خطأ ⇒ ``[]`` (لا يكسر الصفحة).
-        """
         import sqlite3
-
         self._ensure_schema()
         if not Path(self._db).exists():
             return []
@@ -236,131 +530,47 @@ class ScraperService:
         return [dict(r) for r in rows]
 
     def competitor_names(self) -> list[str]:
-        """أسماء المتاجر الموجودة في مخزن الكشط (لفلتر الصفحات)."""
-        rows = self._query(
-            "SELECT DISTINCT competitor FROM competitor_products_store "
-            "ORDER BY competitor"
-        )
+        rows = self._query("SELECT DISTINCT competitor FROM competitor_products_store ORDER BY competitor")
         return [str(r["competitor"]) for r in rows if r.get("competitor")]
 
-    def new_products(
-        self, competitor: Optional[str] = None,
-        since_days: Optional[int] = None, limit: int = 500,
-    ) -> list[dict[str, Any]]:
-        """منتجات المنافسين الجديدة (لم تكن في كشطة سابقة).
-
-        الوضع الافتراضي (``since_days=None``): الجديد منذ **آخر كشطة** لكل متجر
-        (عبر ``scrape_runs``). إن لم يُسجَّل أي كشط بعد ⇒ يرجع لفترة 7 أيام كمعاينة.
-        ``since_days``: يتجاوز ذلك بفترة زمنية صريحة (3/7/14/30 يوم).
-        """
+    def new_products(self, competitor: Optional[str] = None, since_days: Optional[int] = None, limit: int = 500) -> list[dict[str, Any]]:
         where = ["price > 0", "availability != 0"]
         params: list[Any] = []
         if competitor:
             where.append("competitor = ?")
             params.append(competitor)
-
         if since_days is not None:
             where.append("first_seen_at >= datetime('now','localtime',?)")
             params.append(f"-{int(since_days)} days")
         else:
             has_runs = self._query("SELECT 1 FROM scrape_runs LIMIT 1")
             if has_runs:
-                # الجديد = ظهر أول مرة في آخر كشطة لمتجره.
-                where.append(
-                    "first_seen_at >= (SELECT MAX(run_at) FROM scrape_runs sr "
-                    "WHERE sr.competitor = competitor_products_store.competitor)"
-                )
-            else:  # لا سجلّ كشطات بعد — معاينة آخر 7 أيام
+                where.append("first_seen_at >= (SELECT MAX(run_at) FROM scrape_runs sr WHERE sr.competitor = competitor_products_store.competitor)")
+            else:
                 where.append("first_seen_at >= datetime('now','localtime','-7 days')")
-
-        sql = (
-            "SELECT competitor, product_name, price, image_url, product_url, "
-            "brand, first_seen_at FROM competitor_products_store "
-            f"WHERE {' AND '.join(where)} ORDER BY first_seen_at DESC LIMIT ?"
-        )
+        sql = f"SELECT competitor, product_name, price, image_url, product_url, brand, first_seen_at FROM competitor_products_store WHERE {' AND '.join(where)} ORDER BY first_seen_at DESC LIMIT ?"
         params.append(int(limit))
         return self._query(sql, tuple(params))
 
-    def out_of_stock(
-        self, competitor: Optional[str] = None, limit: int = 500,
-    ) -> list[dict[str, Any]]:
-        """منتجات المنافسين التي نفذت (سُحبت أو علّمها المتجر غير متوفرة)."""
+    def out_of_stock(self, competitor: Optional[str] = None, limit: int = 500) -> list[dict[str, Any]]:
         where = ["availability = 0"]
         params: list[Any] = []
         if competitor:
             where.append("competitor = ?")
             params.append(competitor)
-        sql = (
-            "SELECT competitor, product_name, price, image_url, product_url, "
-            "brand, first_seen_at, updated_at FROM competitor_products_store "
-            f"WHERE {' AND '.join(where)} ORDER BY updated_at DESC LIMIT ?"
-        )
+        sql = f"SELECT competitor, product_name, price, image_url, product_url, brand, first_seen_at, updated_at FROM competitor_products_store WHERE {' AND '.join(where)} ORDER BY updated_at DESC LIMIT ?"
         params.append(int(limit))
         return self._query(sql, tuple(params))
 
     def out_of_stock_count(self, competitor: Optional[str] = None) -> int:
-        """عدد منتجات المنافسين النافذة (COUNT مباشر — بلا سقف ولا materialize).
-
-        نفس شرط WHERE في ``out_of_stock`` بالضبط، لكن يُرجع العدد الحقيقي (لا يُقتطع
-        عند 10000) ويُسقط جلب/بناء آلاف القواميس لمجرّد العدّ في شريط العدّادات.
-        """
         where = ["availability = 0"]
         params: list[Any] = []
         if competitor:
             where.append("competitor = ?")
             params.append(competitor)
-        rows = self._query(
-            "SELECT COUNT(*) AS n FROM competitor_products_store "
-            f"WHERE {' AND '.join(where)}",
-            tuple(params),
-        )
+        rows = self._query(f"SELECT COUNT(*) AS n FROM competitor_products_store WHERE {' AND '.join(where)}", tuple(params))
         return int(rows[0]["n"]) if rows else 0
 
     def last_scrape_run(self, competitor: str) -> dict[str, Any]:
-        """آخر كشطة لمتجر من ``scrape_runs`` (جديد/نفذ/إجمالي). ``{}`` إن لا سجلّ.
-
-        يُستخدم لإظهار «X جديد · Y محدّث · Z نفذت» بعد كل كشطة. آمن تماماً.
-        """
-        rows = self._query(
-            "SELECT run_at, total_seen, new_count, oos_count FROM scrape_runs "
-            "WHERE competitor=? ORDER BY id DESC LIMIT 1",
-            (competitor,),
-        )
+        rows = self._query("SELECT run_at, total_seen, new_count, oos_count FROM scrape_runs WHERE competitor=? ORDER BY id DESC LIMIT 1", (competitor,))
         return rows[0] if rows else {}
-
-    def scrape_all(self, progress_cb: Optional[Any] = None) -> dict[str, int]:
-        """يكشط كل المتاجر المُعرَّفة (التي لها معرّف). شبكي.
-
-        يعيد ``{اسم المتجر: عدد المنتجات}`` (``-1`` عند فشل متجر — لا يوقف البقية).
-        ``progress_cb(index, total, name)`` اختياري للتقدّم الحيّ.
-        """
-        lock = os.path.join(get_data_dir(), ".scrape.lock")
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            age = time.time() - os.path.getmtime(lock)
-            if age <= _SCRAPE_LOCK_TTL:
-                raise PricingError(f"⏳ كشط آخر قيد التشغيل منذ {int(age // 60)} دقيقة — انتظر انتهاءه.")
-            logging.getLogger("scraper_service").warning("كسر قفل كشط يتيم (عمر %.0f دقيقة): %s", age / 60, lock)
-            os.remove(lock)
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, f"{os.getpid()},{time.time():.0f}".encode())
-        os.close(fd)
-        try:
-            comps = [c for c in self.list_competitors() if c.mahally_store_id]
-            results: dict[str, int] = {}
-            for i, comp in enumerate(comps):
-                if progress_cb is not None:
-                    progress_cb(i, len(comps), comp.name)
-                try:
-                    results[comp.name] = self.scrape_and_save(
-                        comp.mahally_store_id, comp.name,
-                    )
-                except Exception:
-                    results[comp.name] = -1
-            return results
-        finally:
-            try:
-                os.remove(lock)
-            except OSError:
-                pass

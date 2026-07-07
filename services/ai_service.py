@@ -145,7 +145,8 @@ class AIService:
             for _ in range(self._max_retries):
                 try:
                     response = provider(prompt, system)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("فشل مزوّد %s: %s", provider.name, exc)
                     response = None
                 if response:
                     if use_cache:

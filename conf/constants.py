@@ -30,9 +30,9 @@ DATA_DIR: Final[Path] = Path(get_data_dir())
 DEFAULT_DB_PATH: Final[Path] = DATA_DIR / "perfume_pricing.db"
 # قاعدة بيانات المنافسين الحيّة (مخزن الكشط، ~129K منتج) — مصدر كشف المفقودات.
 COMPETITOR_DB_PATH: Final[Path] = DATA_DIR / "pricing_v18.db"
-MISSING_CACHE_PATH: Final[Path] = DATA_DIR / "missing_cache.pkl"
+MISSING_CACHE_PATH: Final[Path] = DATA_DIR / "missing_cache.json"
 # كاش التحليل السعري الكامل (مخرجات run_full_analysis الثقيلة) — يُحسب مرّة.
-PRICING_CACHE_PATH: Final[Path] = DATA_DIR / "pricing_cache.pkl"
+PRICING_CACHE_PATH: Final[Path] = DATA_DIR / "pricing_cache.json"
 COMPETITORS_FILE: Final[Path] = (
     DATA_DIR / "competitors_list_v30.json"
     if (DATA_DIR / "competitors_list_v30.json").exists()

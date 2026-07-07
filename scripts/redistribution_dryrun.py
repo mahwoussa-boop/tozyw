@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """scripts/redistribution_dryrun.py — بروفة جافة لإعادة توزيع المفقودات (قراءة فقط).
 
-يقرأ data/ui_session.pkl ويطبّق services.reclassify_missing.propose على صفوف
+يقرأ data/ui_session.json ويطبّق services.reclassify_missing.propose على صفوف
 review دون كتابة أي شيء — تقرير نصي فقط لموافقة المالك قبل أي تطبيق فعلي.
 """
 from __future__ import annotations
 
-import pickle
+import json
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from services.reclassify_missing import bucket_of, build_our_brand_index, propose
 
-SNAPSHOT = Path(__file__).resolve().parent.parent / "data" / "ui_session.pkl"
+SNAPSHOT = Path(__file__).resolve().parent.parent / "data" / "ui_session.json"
 BUCKETS = ("R1", "R2", "R3", "R4")
 _RANGES = ((0, 55), (55, 65), (65, 82), (82, 101))
 
@@ -28,8 +28,8 @@ def _score_range(s: float) -> str:
 
 
 def main() -> int:
-    with open(SNAPSHOT, "rb") as f:
-        snap = pickle.load(f)
+    with open(SNAPSHOT, "r", encoding="utf-8") as f:
+        snap = json.load(f)
     md, oc = snap["missing_df"], snap.get("our_catalog")
     our_brands = build_our_brand_index(oc)
     green_n = int((md["مستوى_الثقة"] == "green").sum())

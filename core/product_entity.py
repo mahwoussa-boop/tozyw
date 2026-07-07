@@ -25,9 +25,8 @@ from typing import Any, Optional, Sequence
 
 
 def _utcnow() -> datetime:
-    """UTC الحالي (naive) — بديل ``_utcnow()`` المُهمَل (3.12+) بنفس
-    القيمة تماماً: لا يغيّر السلوك ولا يُدخل خلط naive/aware."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    """UTC الحالي (aware) — بديل ``datetime.utcnow()`` المُهمَل (3.12+)."""
+    return datetime.now(timezone.utc)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -422,7 +421,12 @@ class ProductEntity:
     @property
     def days_since_last_update(self) -> float:
         """عدد الأيام منذ آخر تحديث."""
-        delta = _utcnow() - self.updated_at
+        now = _utcnow()
+        updated = self.updated_at
+        # ضمان توافق naive/aware: أي updated_at بدون tzinfo يُفترض UTC
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        delta = now - updated
         return delta.total_seconds() / 86400.0
 
     @property
