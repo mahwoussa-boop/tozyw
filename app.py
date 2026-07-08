@@ -201,6 +201,9 @@ def _run_v4_post_analysis(
         lower_n = counts.get(SectionType.PRICE_LOWER, 0)
         review_n = counts.get(SectionType("review"), 0)
 
+        # طيّ إشعارات التحليل السابقة (read=1، بلا حذف) كي يظهر أحدث رقم فقط لكل فئة
+        container.notifier.mark_category_read("analysis")
+
         if raise_n > 0:
             container.notifier.notify(
                 title="🔴 منتجات تحتاج رفع سعر",

@@ -151,6 +151,22 @@ class NotificationEngine:
         self._db.execute("UPDATE notifications SET read = 1, read_at = ? WHERE read = 0", (now,))
         return before
 
+    def mark_category_read(self, category: str) -> int:
+        """يطوي (read=1) كل إشعارات فئة غير مقروءة دون حذف — كي يظهر أحدث رقم فقط.
+
+        يُستدعى قبل توليد إشعارات فئة جديدة فلا تتراكم النسخ القديمة. لا يحذف أي صفّ
+        (القديم يبقى تاريخاً بـ read=1). يُعيد عدد الصفوف التي طُويت.
+        """
+        rows = self._db.query(
+            "SELECT COUNT(*) as cnt FROM notifications WHERE category = ? AND read = 0",
+            (category,))
+        count = int(rows[0]["cnt"]) if rows else 0
+        now = _utcnow().isoformat()
+        self._db.execute(
+            "UPDATE notifications SET read = 1, read_at = ? WHERE category = ? AND read = 0",
+            (now, category))
+        return count
+
     def unread_count(self) -> int:
         rows = self._db.query("SELECT COUNT(*) as cnt FROM notifications WHERE read = 0")
         return int(rows[0]["cnt"]) if rows else 0
