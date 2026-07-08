@@ -244,16 +244,27 @@ class ScraperService:
     def scrape_and_save(self, competitor: Competitor) -> int:
         """يكشط متجراً حسب مصدره ويحفظه."""
         if competitor.source == "mahally" and competitor.mahally_store_id:
-            return self._scrape_mahally(competitor)
+            count = self._scrape_mahally(competitor)
         elif competitor.source in ("noon", "amazon_sa", "jarir", "extra"):
-            return self._scrape_unified(competitor)
+            count = self._scrape_unified(competitor)
         elif competitor.source == "salla":
-            return self._scrape_salla(competitor)
+            count = self._scrape_salla(competitor)
         elif competitor.source == "global":
-            return self._scrape_global(competitor)
+            count = self._scrape_global(competitor)
         else:
             logger.warning("Unsupported source for %s: %s", competitor.name, competitor.source)
             return 0
+        # خطاف إضافي بحت: إعادة بناء كاش الفرص بعد كشط ناجح — لا يمسّ القفل، وفشله لا يُفشل الكشط.
+        if count > 0:
+            try:
+                import time as _t
+                from services.opportunity_service import rebuild_opportunity_scores
+                _t0 = _t.perf_counter()
+                _n = rebuild_opportunity_scores()
+                logger.info("🎯 كاش الفرص: %d صفّ في %.0fs", _n, _t.perf_counter() - _t0)
+            except Exception as exc:
+                logger.warning("إعادة بناء كاش الفرص فشلت (تجاهل): %s", exc)
+        return count
 
     def _scrape_mahally(self, competitor: Competitor) -> int:
         scraper = self._mahally_scraper()
