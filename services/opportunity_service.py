@@ -303,14 +303,14 @@ def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
     sf = [f.name for f in fields(Opportunity)]
     cols, ph = ", ".join(sf + ["rebuilt_at"]), ", ".join(["?"] * (len(sf) + 1))
     try:
-        ranked = rank_opportunities(_fetch_aggregates(db_path, 1))
+        ranked = rank_opportunities(_fetch_aggregates(db_path, 2))  # ≥2 متاجر: يخدم الرادار(≥3) والمفقودات(≥2)؛ يُسقط ~88% ضجيج المنتج المفرد ويجعل البناء عملياً
         ts = datetime.now(timezone.utc).isoformat()
         conn = sqlite3.connect(db_path)
         try:
             conn.execute(f"CREATE TABLE IF NOT EXISTS opportunity_scores ({cols})")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_nn ON opportunity_scores(norm_name)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_score ON opportunity_scores(score)")
-            rows = [[o.as_dict()[c] for c in sf] + [ts] for o in ranked]
+            rows = [[getattr(o, c) for c in sf] + [ts] for o in ranked]
             with conn:
                 conn.execute("DELETE FROM opportunity_scores")
                 conn.executemany(f"INSERT INTO opportunity_scores ({cols}) VALUES ({ph})", rows)

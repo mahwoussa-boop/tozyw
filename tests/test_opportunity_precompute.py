@@ -23,6 +23,7 @@ def _make_db(path):
         ("s2", "عطر a", 110.0, 1, 4.0, 5, now),
         ("s3", "عطر a", 120.0, 0, None, 0, now),
         ("s1", "عطر b", 50.0, 1, 3.0, 2, now),
+        ("s2", "عطر b", 55.0, 1, 3.5, 3, now),  # متجران ⇒ يعبر عتبة ≥2
     ]
     conn.executemany("INSERT INTO competitor_products_store VALUES (?,?,?,?,?,?,?)", rows)
     conn.execute("INSERT INTO our_catalog VALUES ('عطر b')")
@@ -43,10 +44,11 @@ def test_rebuild_creates_rows(tmp_path):
     db = str(tmp_path / "t.db")
     _make_db(db)
     n = rebuild_opportunity_scores(db)
-    assert n == 2  # مجموعتان: عطر a (3 متاجر) + عطر b (1)
+    assert n == 2  # مجموعتان تعبران ≥2: عطر a (3 متاجر) + عطر b (2)
     rows = _rows(db)
     assert set(rows) == {"عطر a", "عطر b"}
     assert rows["عطر a"]["store_count"] == 3
+    assert rows["عطر b"]["store_count"] == 2
     assert rows["عطر b"]["in_our_catalog"] in (1, True)   # موجود في our_catalog
     assert rows["عطر a"]["in_our_catalog"] in (0, False)  # غير موجود
     assert rows["عطر a"]["rebuilt_at"]                    # طابع زمني موجود
