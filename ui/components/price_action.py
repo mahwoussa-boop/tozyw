@@ -11,6 +11,7 @@ from typing import Any
 
 import pandas as pd
 
+from services.decision_journal import record_decision
 from services.export_service import ExportService
 from ui.components.product_card import CardView, build_card
 from ui.state_manager import AppState
@@ -88,6 +89,10 @@ def _send_update(
             detail=f"السعر المستهدف {target:,.0f} ر.س ← Make", kind="price",
             row_data=_row_visual_data(row, card, section_value),
         )
+        # تسجيل صامت: المقترَح مقابل المختار (دفتر القرارات — لا يؤثّر على الإرسال)
+        record_decision("send_price", card.our_name, section_value,
+                        suggested=suggested_price(card, section_value),
+                        chosen=float(target))
         state.persist_results()  # تثبيت «تمت المعالجة» على القرص فوراً
         st.success(f"✅ أُرسل تحديث السعر: {target:,.0f} ر.س")
         st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
@@ -147,6 +152,9 @@ def _ignore_product(
         kind="hidden",
         row_data=_row_visual_data(row, card, section_value),
     )
+    # تسجيل صامت: تجاهل (مع المقترَح المتاح لحظتها)
+    record_decision("ignore", card.our_name, section_value,
+                    suggested=suggested_price(card, section_value))
     state.persist_results()
     st.toast(f"🚫 تم تجاهل «{card.our_name[:40]}»", icon="🚫")
     st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
