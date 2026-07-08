@@ -732,28 +732,27 @@ def _render_quick_actions(state: AppState) -> None:
     if not has_data and state.analysis_results is None:
         return
 
+    def _nav_to(page: str) -> None:
+        # الإسناد عبر on_click (قبل إعادة التشغيل) — يتجنّب StreamlitAPIException
+        st.session_state["nav_page"] = page
+
     st.subheader("⚡ إجراءات سريعة")
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
-        if st.button("🔴 سعر أعلى", use_container_width=True, key="qa_raise"):
-            st.session_state["nav_page"] = "🔴 سعر أعلى"
-            st.rerun()
+        st.button("🔴 سعر أعلى", use_container_width=True, key="qa_raise",
+                  on_click=_nav_to, args=("🔴 سعر أعلى",))
     with c2:
-        if st.button("🟢 سعر أقل", use_container_width=True, key="qa_lower"):
-            st.session_state["nav_page"] = "🟢 سعر أقل"
-            st.rerun()
+        st.button("🟢 سعر أقل", use_container_width=True, key="qa_lower",
+                  on_click=_nav_to, args=("🟢 سعر أقل",))
     with c3:
-        if st.button("🔍 مفقودات", use_container_width=True, key="qa_missing"):
-            st.session_state["nav_page"] = "🔍 منتجات مفقودة"
-            st.rerun()
+        st.button("🔍 مفقودات", use_container_width=True, key="qa_missing",
+                  on_click=_nav_to, args=("🔍 منتجات مفقودة",))
     with c4:
-        if st.button("⚠️ مراجعة", use_container_width=True, key="qa_review"):
-            st.session_state["nav_page"] = "⚠️ تحت المراجعة"
-            st.rerun()
+        st.button("⚠️ مراجعة", use_container_width=True, key="qa_review",
+                  on_click=_nav_to, args=("⚠️ تحت المراجعة",))
     with c5:
-        if st.button("✅ معالَجة", use_container_width=True, key="qa_processed"):
-            st.session_state["nav_page"] = "✅ تمت المعالجة"
-            st.rerun()
+        st.button("✅ معالَجة", use_container_width=True, key="qa_processed",
+                  on_click=_nav_to, args=("✅ تمت المعالجة",))
 
 
 def render(state: AppState, *, on_analyze: Optional[Callable[..., Any]] = None) -> None:
