@@ -5,7 +5,11 @@
 """
 import sqlite3
 
-from services.opportunity_service import rebuild_opportunity_scores
+from services.opportunity_service import (
+    Opportunity,
+    rebuild_opportunity_scores,
+    top_opportunities,
+)
 
 _CPS = """CREATE TABLE competitor_products_store (
     competitor TEXT, norm_name TEXT, price REAL, availability INTEGER,
@@ -72,3 +76,25 @@ def test_rebuild_broken_source_returns_zero(tmp_path):
     db = str(tmp_path / "empty.db")
     sqlite3.connect(db).close()  # قاعدة بلا competitor_products_store
     assert rebuild_opportunity_scores(db) == 0   # لا استثناء، صفر
+
+
+def test_top_opportunities_reads_table_ordered(tmp_path):
+    """جدول مملوء ⇒ كائنات Opportunity مرتّبة تنازلياً بالنقاط + فلتر min_stores."""
+    db = str(tmp_path / "t.db")
+    _make_db(db)
+    rebuild_opportunity_scores(db)
+    opps = top_opportunities(limit=0, min_stores=2, db_path=db)
+    assert len(opps) == 2
+    assert all(isinstance(o, Opportunity) for o in opps)
+    assert [o.norm_name for o in opps] == ["عطر a", "عطر b"]   # a أعلى نقاطاً
+    scores = [o.score for o in opps]
+    assert scores == sorted(scores, reverse=True)
+    # فلتر min_stores يطبَّق وقت القراءة
+    assert [o.norm_name for o in top_opportunities(min_stores=3, db_path=db)] == ["عطر a"]
+
+
+def test_top_opportunities_missing_table_returns_empty(tmp_path):
+    """جدول غائب ⇒ [] بلا استثناء (لا مسار حساب حيّ بطيء)."""
+    db = str(tmp_path / "empty.db")
+    sqlite3.connect(db).close()
+    assert top_opportunities(db_path=db) == []

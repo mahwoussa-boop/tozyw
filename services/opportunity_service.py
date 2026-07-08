@@ -263,16 +263,26 @@ def top_opportunities(
     min_stores: int = MIN_STORE_COUNT,
     db_path: Optional[str] = None,
 ) -> list[Opportunity]:
-    """
-    الواجهة العامة: يجلب التجميع (قراءة فقط) ثم يُدرّج ويعيد أعلى ``limit`` فرصة.
-    ``db_path`` اختياري (للاختبار)؛ افتراضاً مسار الوصول القياسي.
-    """
+    """الواجهة العامة: تقرأ الفرص المُسبقة الحساب من ``opportunity_scores`` (سريع،
+    mode=ro). الفلترة (min_stores/limit) والترتيب (score) وقت القراءة. جدول غائب/
+    فارغ ⇒ ``[]`` (لا حساب حيّ — يتفادى بطء الـ39 ثانية؛ يُبنى الجدول وقت الكشط)."""
     if db_path is None:
         from utils.data_paths import get_data_db_path  # استيراد كسول — يبقي الوحدة خفيفة
         db_path = get_data_db_path("pricing_v18.db")
-    rows = _fetch_aggregates(db_path, min_stores)
-    ranked = rank_opportunities(rows)
-    return ranked[:limit] if limit and limit > 0 else ranked
+    sf = [f.name for f in fields(Opportunity)]
+    sql = ("SELECT " + ", ".join(sf) + " FROM opportunity_scores "
+           "WHERE store_count >= ? ORDER BY score DESC, store_count DESC, out_ratio DESC")
+    if limit and limit > 0:
+        sql += f" LIMIT {int(limit)}"
+    try:
+        conn = _ro_connect(db_path)
+        try:
+            rows = conn.execute(sql, (min_stores,)).fetchall()
+        finally:
+            conn.close()
+        return [Opportunity(**{c: r[c] for c in sf}) for r in rows]
+    except Exception:
+        return []
 
 
 def latest_data_age_days(db_path: Optional[str] = None) -> Optional[float]:
