@@ -38,7 +38,7 @@ def _serialize_snapshot(snapshot: dict) -> dict:
         elif isinstance(value, set):
             result[key] = {"__type__": "set", "data": list(value)}
         elif hasattr(value, "model_dump"):
-            result[key] = {"__type__": "pydantic", "class": value.__class__.__name__, "data": value.model_dump()}
+            result[key] = {"__type__": "pydantic", "class": value.__class__.__name__, "data": value.model_dump(mode="json")}
         else:
             result[key] = value
     return result
@@ -253,6 +253,8 @@ class AppState:
             os.replace(tmp, _SNAPSHOT_PATH)
             return True
         except Exception:
+            import logging
+            logging.getLogger("state_manager").exception("persist_results فشل حفظ اللقطة")
             return False
 
     def restore_results(self) -> bool:
