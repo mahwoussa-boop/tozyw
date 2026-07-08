@@ -670,6 +670,44 @@ def send_price_updates(products: List[Dict]) -> Dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════
+#  صدق حالة الإرسال (دالة خالصة — بلا POST، قابلة للاختبار مباشرة)
+# ══════════════════════════════════════════════════════════════════════════
+def build_new_send_outcome(
+    sent: int, skipped: int, failed: int, total: int,
+    first_error: Optional[Dict] = None,
+) -> Dict:
+    """يبني نتيجة إرسال المنتجات الجديدة **بصدق**:
+    • ``sent>0``                        ⇒ نجاح (كامل/جزئي).
+    • ``sent==0, skipped>0, failed==0`` ⇒ **معلومة** لا فشل: كلّه مكرّر أُرسل سابقاً.
+    • ``sent==0, failed>0``             ⇒ فشل فعليّ مع **أول سبب** (كود HTTP/الاستثناء).
+    """
+    if sent > 0:
+        skip_msg = f" (تم تخطي {skipped})" if skipped else ""
+        err_msg = f" (فشل {failed})" if failed else ""
+        return {
+            "success": True, "level": "success",
+            "message": f"✅ تم إرسال {sent} منتج جديد إلى Make{skip_msg}{err_msg}",
+            "sent": sent, "failed": failed, "skipped": skipped, "total": total,
+            "status_code": 200 if failed == 0 else 207,
+        }
+    if failed == 0 and skipped > 0:
+        return {
+            "success": True, "level": "info",
+            "message": f"ℹ️ لا جديد للإرسال — {skipped} أُرسل سابقاً (مكرر)",
+            "sent": 0, "failed": 0, "skipped": skipped, "total": total,
+            "status_code": 0,
+        }
+    _cause = str((first_error or {}).get("message", "") or "").strip()
+    _cause_txt = f" — أول سبب: {_cause}" if _cause else ""
+    return {
+        "success": False, "level": "error",
+        "message": f"❌ فشل إرسال جميع المنتجات ({failed} فشل){_cause_txt}. تم تخطي {skipped}",
+        "sent": 0, "failed": failed, "skipped": skipped, "total": total,
+        "status_code": int((first_error or {}).get("status_code", 0) or 0),
+    }
+
+
+# ══════════════════════════════════════════════════════════════════════════
 #  إرسال منتجات جديدة — Webhook منفصل
 #  Payload: {"data": [{NO, أسم المنتج, سعر المنتج, ...}]}
 # ══════════════════════════════════════════════════════════════════════════
@@ -702,6 +740,7 @@ def send_new_products(products: List[Dict]) -> Dict:
                 "message": f"❌ لا توجد منتجات صالحة — تم رفض {gate_skipped} لغياب وصف مهووس أو صورة حقيقية"}
 
     sent, skipped, errors = 0, gate_skipped, []
+    first_error: Optional[Dict] = None
 
     for p in products:
         name  = str(p.get("name", p.get("أسم المنتج", ""))).strip()
@@ -762,6 +801,8 @@ def send_new_products(products: List[Dict]) -> Dict:
             sent += 1
         else:
             errors.append(name)
+            if first_error is None:
+                first_error = result
 
         # ── تدوين الإرسال بعد ردّ الويبهوك — لا يمنع الإرسال إن فشل ──────────
         try:
@@ -777,27 +818,7 @@ def send_new_products(products: List[Dict]) -> Dict:
         if len(products) > 1:
             time.sleep(0.3)
 
-    failed = len(errors)
-    if sent == 0:
-        return {
-            "success": False,
-            "message": f"❌ فشل إرسال جميع المنتجات. تم تخطي {skipped}",
-            "sent": sent,
-            "failed": failed,
-            "total": len(products),
-            "status_code": 0,
-        }
-
-    skip_msg = f" (تم تخطي {skipped})" if skipped else ""
-    err_msg  = f" (فشل {len(errors)})" if errors else ""
-    return {
-        "success": sent > 0,
-        "message": f"✅ تم إرسال {sent} منتج جديد إلى Make{skip_msg}{err_msg}",
-        "sent": sent,
-        "failed": failed,
-        "total": len(products),
-        "status_code": 200 if failed == 0 else 207,
-    }
+    return build_new_send_outcome(sent, skipped, len(errors), len(products), first_error)
 
 
 # ══════════════════════════════════════════════════════════════════════════
