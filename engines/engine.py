@@ -1275,12 +1275,13 @@ def classify_product(name):
     return 'retail'
 
 def _price(row):
+    keys = row.index if hasattr(row, "index") else row  # dict أو Series
     for c in ["السعر", "سعر المنتج", "سعر_المنتج", "Price", "price", "سعر", "PRICE", "السعر بعد الخصم"]:
-        if c in row.index:
+        if c in keys:
             try: return float(str(row[c]).replace(",",""))
             except (ValueError, TypeError): pass
     # احتياطي مُقيَّد: فقط أعمدة تبدو سعرية (يمنع خلط SKU/كمية بالسعر)
-    for c in row.index:
+    for c in keys:
         cl = str(c).lower()
         if "سعر" not in cl and "price" not in cl and "cost" not in cl and "ثمن" not in cl:
             continue  # ← تخطي الأعمدة غير السعرية
@@ -1294,7 +1295,8 @@ def _price(row):
 
 def _pid(row, id_col):
     """استخراج معرف المنتج من الصف — آمن للقيم الفارغة."""
-    if not id_col or id_col not in row.index:
+    keys = row.index if hasattr(row, "index") else row  # dict أو Series
+    if not id_col or id_col not in keys:
         return ""
     v = row.get(id_col, "")
     if v is None or (isinstance(v, float) and pd.isna(v)):
@@ -1487,7 +1489,8 @@ def _name_col_for_analysis(df):
 
 def _first_product_page_url_from_row(row):
     """أول رابط http لا يبدو ملف صورة مباشر (صفحة منتج)."""
-    for c in row.index:
+    keys = row.index if hasattr(row, "index") else row  # dict أو Series
+    for c in keys:
         v = row.get(c)
         if v is None or (isinstance(v, float) and pd.isna(v)):
             continue
@@ -1502,7 +1505,8 @@ def _first_product_page_url_from_row(row):
 
 def _first_image_url_from_row(row):
     """أول قيمة في الصف تبدو رابط صورة (عندما تكون الخلية تحت عمود خاطئ أو فارغ)."""
-    for c in row.index:
+    keys = row.index if hasattr(row, "index") else row  # dict أو Series
+    for c in keys:
         u = _extract_image_url_from_cell(row.get(c))
         if u:
             return u
