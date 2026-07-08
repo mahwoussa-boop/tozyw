@@ -44,29 +44,70 @@ TIMEOUT = 15  # ثانية
 
 
 # ── الإرسال الأساسي ────────────────────────────────────────────────────────
+def parse_webhook_result(http_ok: bool, status_code: int, body: str) -> Dict:
+    """يحلّل ردّ الويبهوك **بصدق** (دالة خالصة). متوافق مع إصلاح Make القادم الذي
+    سيعيد JSON فيه ``ok``/``product_id`` عند نهاية السيناريو، ومع الحالة الراهنة
+    (ردّ فوري ``Accepted`` قبل اكتمال السيناريو — لا يؤكّد الإنشاء في سلة).
+
+    Returns ``{"state": confirmed|accepted|failed, "product_id": ..|None, "message": str}``:
+      • ليس 2xx                          ⇒ failed (رفض/شبكة) بنصّ الرد.
+      • 2xx + JSON ``{ok:true, product_id}`` ⇒ confirmed «✅ أُنشئ في سلة (رقم N)».
+      • 2xx + JSON ``{ok:false, error}``     ⇒ failed «❌ رفضته سلة: …».
+      • 2xx بلا JSON اكتمال (Accepted/فارغ)  ⇒ accepted «📨 أُرسل — تحقّق من سلة».
+    """
+    if not http_ok:
+        _b = (body or "").strip()[:160]
+        return {"state": "failed", "product_id": None,
+                "message": f"❌ فشل الإنشاء (HTTP {status_code})" + (f": {_b}" if _b else "")}
+    data = None
+    _b = (body or "").strip()
+    if _b[:1] in ("{", "["):
+        try:
+            import json as _json
+            data = _json.loads(_b)
+            if isinstance(data, list):
+                data = data[0] if data else None
+        except Exception:
+            data = None
+    if isinstance(data, dict) and ("ok" in data or "success" in data):
+        if bool(data.get("ok", data.get("success"))):
+            pid = data.get("product_id") or data.get("id") or ""
+            return {"state": "confirmed", "product_id": (pid or None),
+                    "message": f"✅ أُنشئ في سلة (رقم {pid})" if pid else "✅ أُنشئ في سلة"}
+        err = str(data.get("error") or data.get("message") or "").strip()[:160]
+        return {"state": "failed", "product_id": None,
+                "message": f"❌ رفضته سلة: {err}" if err else "❌ رفضته سلة"}
+    return {"state": "accepted", "product_id": None,
+            "message": "📨 أُرسل إلى Make — تحقّق من ظهوره في سلة"}
+
+
 def _post_to_webhook(url: str, payload: Any) -> Dict:
     if not url:
-        return {"success": False, "message": "❌ Webhook URL غير محدد", "status_code": 0}
+        return {"success": False, "message": "❌ Webhook URL غير محدد",
+                "status_code": 0, "body": "", "state": "failed", "product_id": None}
     try:
         headers = {"Content-Type": "application/json"}
         resp = requests.post(url, json=payload, headers=headers, timeout=TIMEOUT)
-        if resp.status_code in (200, 201, 202, 204):
-            return {
-                "success": True,
-                "message": f"✅ تم الإرسال بنجاح ({resp.status_code})",
-                "status_code": resp.status_code,
-            }
+        body = (getattr(resp, "text", "") or "")[:1000]
+        http_ok = resp.status_code in (200, 201, 202, 204)
+        outcome = parse_webhook_result(http_ok, resp.status_code, body)
         return {
-            "success": False,
-            "message": f"❌ HTTP {resp.status_code}: {resp.text[:200]}",
+            "success": http_ok and outcome["state"] != "failed",
+            "message": outcome["message"],
             "status_code": resp.status_code,
+            "body": body,
+            "state": outcome["state"],
+            "product_id": outcome["product_id"],
         }
     except requests.exceptions.Timeout:
-        return {"success": False, "message": "❌ انتهت مهلة الاتصال (Timeout)", "status_code": 0}
+        return {"success": False, "message": "❌ انتهت مهلة الاتصال (Timeout)",
+                "status_code": 0, "body": "", "state": "failed", "product_id": None}
     except requests.exceptions.ConnectionError:
-        return {"success": False, "message": "❌ فشل الاتصال بـ Make — تحقق من الإنترنت", "status_code": 0}
+        return {"success": False, "message": "❌ فشل الاتصال بـ Make — تحقق من الإنترنت",
+                "status_code": 0, "body": "", "state": "failed", "product_id": None}
     except Exception as e:
-        return {"success": False, "message": f"❌ خطأ غير متوقع: {str(e)}", "status_code": 0}
+        return {"success": False, "message": f"❌ خطأ غير متوقع: {str(e)}",
+                "status_code": 0, "body": "", "state": "failed", "product_id": None}
 
 
 # ── تحويل float آمن ───────────────────────────────────────────────────────
@@ -811,7 +852,7 @@ def send_new_products(products: List[Dict]) -> Dict:
                      category=_category_name(p),
                      http_status=result.get("status_code", 0),
                      success=result.get("success", False),
-                     response_excerpt=result.get("message", ""))
+                     response_excerpt=f"[{result.get('state', '?')}] {result.get('message', '')}")
         except Exception as _e:
             logger.warning("تعذّر تدوين إرسال «%s»: %s", name[:40], _e)
 
