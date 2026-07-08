@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 import pandas as pd
 
 from core.enums import ActionType
+from services.decision_journal import record_decision
 from services.export_service import ExportService, to_csv
 
 # خريطة المفتاح → نوع القسم لحمولة Make (#PRESERVED_LOGIC _section_price).
@@ -267,6 +268,9 @@ def render_action_bar(
         if c_del.button("🗑️ حذف ناعم", key=f"{key}_del", disabled=not sel,
                          use_container_width=True):
             st.session_state[f"{key}_result"] = BulkAction(ActionType.HIDE, page)
+            # تسجيل صامت: حذف ناعم جماعي — صف لكل منتج محدّد (دفتر القرارات)
+            for _nm in page:
+                record_decision("ignore", str(_nm), key, extra={"bulk": True})
         if c_xlsx.button(f"📊 Excel ({n_section})", key=f"{key}_xlsxbtn",
                          disabled=not has_section, use_container_width=True):
             _prepare_download(st, section, key, "xlsx")

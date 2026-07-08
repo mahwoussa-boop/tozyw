@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from services.decision_journal import record_decision
 from ui.state_manager import AppState
 
 
@@ -112,6 +113,8 @@ def _recover(state: AppState, entry: dict) -> None:
     state.remove_log(key)
     state.processed_price_skus.discard(key)
     state.processed_missing_urls.discard(key)
+    # تسجيل صامت: استرجاع (إشارة أن التجاهل السابق كان خطأ)
+    record_decision("recover", str(entry.get("name") or key), "trash")
     state.persist_results()
 
 
@@ -121,6 +124,7 @@ def _recover_all(state: AppState) -> None:
     for key in hidden_keys:
         state.unhide(key)
         state.remove_log(key)
+        record_decision("recover", str(key), "trash", extra={"bulk": True})
     state.processed_price_skus.clear()
     state.processed_missing_urls.clear()
     state.persist_results()
