@@ -40,6 +40,12 @@ RATING_SCALE = 5.0
 UNDERCUT_SAR = 1.0   # نُنزل ريالاً واحداً تحت أرخص منافس *متوفّر* (اقتطاع بسيط لكسب السعر)
 BAND_PCT = 0.20      # حاجز أمان: السعر المقترَح يبقى ضمن ±20% من وسيط السوق (يمنع الشذوذ)
 
+# ── حارس الطزاجة: لا اقتراح سعر من بيانات كشط قديمة ──────────────────────────
+#   بعد STALE_AFTER_DAYS يوماً بلا تحديث كشط تُعدّ بيانات المنافس قديمة، فيُحجب
+#   السعر المقترَح فقط (طبقة فوق السعر لا داخله) — **لا يُخفى المنتج ولا تتأثّر
+#   درجته/ترتيبه**. قابل للضبط.
+STALE_AFTER_DAYS = 3
+
 
 @dataclass
 class Opportunity:
@@ -56,6 +62,9 @@ class Opportunity:
     in_our_catalog: bool             # عرض فقط — لا يدخل الدرجة
     suggested_price: Optional[float]     # السعر المقترَح (compute_suggested_price) — عرض فقط
     score: float = 0.0
+    last_seen: Optional[str] = None       # MAX(updated_at) للمجموعة — يغذّي عمود «آخر تحديث»
+    data_age_days: Optional[float] = None # قِدَم البيانات بالأيام (julianday الآن − آخر تحديث)
+    stale_reason: Optional[str] = None    # "stale" إن حُجب الاقتراح للقِدَم، وإلا None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -101,6 +110,34 @@ def compute_suggested_price(
     return round(price)
 
 
+def apply_freshness_guard(
+    suggested_price: Optional[float],
+    data_age_days: Optional[float],
+) -> tuple[Optional[float], Optional[str]]:
+    """حارس طزاجة **فوق** السعر لا داخله: إن تجاوز قِدَم البيانات ``STALE_AFTER_DAYS``
+    يُحجب السعر المقترَح (يُعاد ``None``) بسبب ``"stale"`` — كي لا نقترح سعراً من
+    بيانات كشط قديمة. القِدَم غير المعروف (``None``) لا يُحجب (المخطط يضمن
+    ``updated_at`` غير فارغ — صفر NULL في القاعدة الحيّة). دالة خالصة (بلا SQL).
+
+    Returns: ``(السعر_أو_None, سبب_الحجب_أو_None)``.
+    """
+    if data_age_days is not None and data_age_days > STALE_AFTER_DAYS:
+        return None, "stale"
+    return suggested_price, None
+
+
+def format_data_age(data_age_days: Optional[float]) -> str:
+    """وصف بشري لقِدَم البيانات (عرض فقط): اليوم / أمس / قبل N يوم / غير معروف.
+    دالة خالصة — القيم <1 (وحتى السالبة الطفيفة من فارق التوقيت) تُعدّ «اليوم»."""
+    if data_age_days is None:
+        return "غير معروف"
+    if data_age_days < 1:
+        return "اليوم"
+    if data_age_days < 2:
+        return "أمس"
+    return f"قبل {int(data_age_days)} يوم"
+
+
 def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     """
     دالة خالصة: تحوّل صفوف التجميع الخام إلى ``Opportunity`` مُدرَّجة،
@@ -113,6 +150,13 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     out: list[Opportunity] = []
     for r in rows:
         instock_min = r.get("instock_price_min")
+        # cost=None حالياً (cost_price كلها 0 في الكتالوج — أرضية التكلفة خامدة).
+        _sugg = compute_suggested_price(
+            instock_min, r.get("price_min"), r.get("price_median"), cost=None,
+        )
+        # حارس الطزاجة: يحجب الاقتراح إن قدُمت البيانات — لا يمسّ الدرجة/الترتيب.
+        _age = r.get("data_age_days")
+        _sugg, _stale = apply_freshness_guard(_sugg, _age)
         opp = Opportunity(
             norm_name=r["norm_name"],
             store_count=int(r["store_count"]),
@@ -124,10 +168,10 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
             rating_avg=r.get("rating_avg"),
             rating_count=int(r.get("rating_count") or 0),
             in_our_catalog=bool(r.get("in_our_catalog")),
-            # cost=None حالياً (cost_price كلها 0 في الكتالوج — أرضية التكلفة خامدة).
-            suggested_price=compute_suggested_price(
-                instock_min, r.get("price_min"), r.get("price_median"), cost=None,
-            ),
+            suggested_price=_sugg,
+            last_seen=r.get("last_seen"),
+            data_age_days=(float(_age) if _age is not None else None),
+            stale_reason=_stale,
             score=score_row(r, max_store_count),
         )
         out.append(opp)
@@ -139,7 +183,7 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
 _AGG_SQL = """
 WITH base AS (
     SELECT LOWER(TRIM(norm_name)) AS nn,
-           competitor, price, availability, rating_avg, rating_count
+           competitor, price, availability, rating_avg, rating_count, updated_at
     FROM competitor_products_store
     WHERE norm_name IS NOT NULL AND TRIM(norm_name) <> ''
 ),
@@ -167,7 +211,10 @@ agg AS (
            -- أقل سعر لدى متجرٍ متوفّر (availability=1) — مرجع الاقتطاع للسعر المقترَح
            MIN(CASE WHEN price > 0 AND availability = 1 THEN price END) AS instock_price_min,
            AVG(rating_avg)   AS rating_avg,   -- AVG يتجاهل NULL تلقائياً
-           SUM(rating_count) AS rating_count
+           SUM(rating_count) AS rating_count,
+           -- طزاجة البيانات: أحدث تحديث كشط للمجموعة + قِدَمه بالأيام (حارس الطزاجة)
+           MAX(updated_at)   AS last_seen,
+           julianday('now') - julianday(MAX(updated_at)) AS data_age_days
     FROM base
     GROUP BY nn
 )
@@ -180,6 +227,8 @@ SELECT a.nn                                        AS norm_name,
        a.instock_price_min                         AS instock_price_min,
        a.rating_avg                                AS rating_avg,
        a.rating_count                              AS rating_count,
+       a.last_seen                                 AS last_seen,
+       a.data_age_days                             AS data_age_days,
        CASE WHEN EXISTS (
            SELECT 1 FROM our_catalog o
            WHERE LOWER(TRIM(o.norm_name)) = a.nn
@@ -223,3 +272,24 @@ def top_opportunities(
     rows = _fetch_aggregates(db_path, min_stores)
     ranked = rank_opportunities(rows)
     return ranked[:limit] if limit and limit > 0 else ranked
+
+
+def latest_data_age_days(db_path: Optional[str] = None) -> Optional[float]:
+    """قِدَم **أحدث** بيانات منافس عبر القاعدة (``global MAX(updated_at)``) بالأيام —
+    لترويسة «أحدث بيانات المنافسين». قراءة فقط (``mode=ro``)؛ يعيد ``None`` عند
+    غياب البيانات/الجدول (لا يكسر الصفحة)."""
+    if db_path is None:
+        from utils.data_paths import get_data_db_path
+        db_path = get_data_db_path("pricing_v18.db")
+    try:
+        conn = _ro_connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT julianday('now') - julianday(MAX(updated_at)) "
+                "FROM competitor_products_store WHERE price > 0"
+            ).fetchone()
+            return float(row[0]) if row and row[0] is not None else None
+        finally:
+            conn.close()
+    except Exception:
+        return None
