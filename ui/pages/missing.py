@@ -18,6 +18,7 @@ from typing import Any, Optional
 import pandas as pd
 
 from conf.constants import COL_COMP_LINK, COL_COMP_NAME
+from services.decision_journal import record_decision
 from ui.components.comparison_card import render_missing_card
 from ui.components.page_header import render_page_header, section_accent
 from ui.components.pagination import paginate, render_pagination
@@ -440,6 +441,14 @@ def _bulk_send_make(
             key = missing_row_key(row)
             if key:
                 state.mark_missing_processed(key)
+            # تسجيل صامت لكل منتج بالسعر المرسل فعلاً (دفعة)
+            _nm = str(row.get(COL_COMP_NAME, "") if hasattr(row, "get") else "")
+            try:
+                _pr = float(selected_df.at[idx, "سعر_المنافس"])
+            except (KeyError, TypeError, ValueError):
+                _pr = None
+            record_decision("send_new", _nm, "missing", chosen=_pr,
+                            extra={"batch": True})
         state.persist_results()
     elif res.get("success") and sent == 0:
         # لم يُرسَل شيء فعلياً — احتجزت البوابة كل المحدد. لا نُعلّمه معالَجاً.
@@ -547,6 +556,7 @@ def _render_interactive_card(
                     detail="أُزيل من المفقودات", kind="hidden",
                     image=row_image_url(row),
                 )
+                record_decision("ignore", name, "missing")
                 state.persist_results()
                 st.rerun()
 
@@ -610,6 +620,14 @@ def _enrich_and_send_single(
     if res.get("success") and sent > 0:
         st.success(f"✅ أُرسل «{pname[:40]}» إلى Make — تحقّق من سلة للتأكيد (200 = استلام لا إنشاء)")
         st.session_state.pop(f"_miss_held_{idx}", None)
+        # تسجيل صامت: المقترَح (منافس−1) مقابل المرسَل فعلاً (لا يؤثّر على الإرسال)
+        try:
+            _cp = float(row.get("سعر_المنافس", 0) if hasattr(row, "get") else 0)
+        except (TypeError, ValueError):
+            _cp = 0.0
+        record_decision("send_new", pname, "missing",
+                        suggested=(round(_cp - 1) if _cp > 0 else None),
+                        chosen=float(price))
         # تعليم كمعالَج (بمفتاح مستقر: الرابط أو «name::الاسم» عند غياب الرابط)
         key = missing_row_key(row)
         if key:
