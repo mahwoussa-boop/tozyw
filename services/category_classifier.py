@@ -86,10 +86,10 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
     if b and any(cb in b for cb in _CARE_BRANDS):
         # ماركة عناية/شعر معروفة ⇒ ليست عطراً
         if any(k in t for k in _MAKEUP):
-            return "مكياج"
+            return "المكياج"
         return "العناية"
     if (b and any(mb in b for mb in _MAKEUP_BRANDS)) or any(k in t for k in _MAKEUP):
-        return "مكياج"
+        return "المكياج"
 
     # ── منتجات الجسم ──
     if (any(k in t for k in ("زبده", "زبدة", "مرطب", "لوشن", "كريم", "بلسم", "ميلك"))
@@ -116,7 +116,7 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
     # ── البخور والعود ── («بخور فاخر» غير موجود؛ الأمّ «العود والبخور» تطابق كل بخور
     #    وعود — تصنيف متجر فعليّ، بدل اسم لا يُطابَق فيُنتِج categories=[] ⇒ 422)
     if any(k in t for k in ("بخور", "دخون", "معمول")):
-        return "العود والبخور"
+        return "العود و البخور"
     if "عود" in t and any(k in t for k in ("طبيعي", "كمبودي", "هندي", "تقطيع", "ماليزي")):
         return "عود طبيعي"
     # ── شموع معطرة ──
@@ -136,13 +136,13 @@ def classify_category(name: str, gender_hint: str = "", brand: str = "") -> str:
 
     # ══ العطور (افتراضي بعد استبعاد غير العطري) ══
     if any(k in t for k in ("اطفال", "أطفال", "طفل", "بيبي", "baby", "kids", "children")):
-        return "عطور اطفال"
+        return "عطور الأطفال"
     if any(k in t for k in ("تستر", "تيستر", "tester")):
-        # تسمية المتجر غير متماثلة: «عطور التستر نسائية» مقابل «تستر رجالية»
+        # تسمية المتجر غير متماثلة: «عطور التستر نسائية» مقابل «عطور التستر رجالية»
         if g == "نسائية":
             return "عطور التستر نسائية"
         if g == "رجالية":
-            return "تستر رجالية"
+            return "عطور التستر رجالية"
         return "عطور التستر جديدة"
     if any(k in t for k in ("نيش", "niche")):
         return f"عطور النيش {g}" if g else "عطور النيش للجنسين"
