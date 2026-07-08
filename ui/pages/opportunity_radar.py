@@ -11,7 +11,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.opportunity_service import MIN_STORE_COUNT, top_opportunities
+from services.opportunity_service import (
+    MIN_STORE_COUNT,
+    format_data_age,
+    latest_data_age_days,
+    top_opportunities,
+)
 from ui.components.page_header import render_page_header
 
 _DEFAULT_TOP_N = 25
@@ -59,6 +64,10 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
         "منتجات نفَذت لدى أكثر المنافسين ولدينا فرصة التقاطها — مرتّبة بدرجة "
         "أهمية شفّافة (نفاد المخزون + انتشار عبر المتاجر + تقييم العملاء)."
     )
+    # طزاجة البيانات: أحدث كشط منافس عبر القاعدة (لا اقتراح سعر من بيانات قديمة).
+    _latest_age = latest_data_age_days()
+    if _latest_age is not None:
+        st.caption(f"📅 أحدث بيانات المنافسين: {format_data_age(_latest_age)}")
 
     # ── ضوابط العرض (تصفية/عدد — لا تمسّ المحرّك ولا الدرجة) ──
     c1, c2 = st.columns([2, 3])
@@ -99,12 +108,16 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
     df = pd.DataFrame([
         {
             "المنتج": o.norm_name,
+            "آخر تحديث": format_data_age(o.data_age_days),
             "متاجر": o.store_count,
             "% نفَذ": round(100 * o.out_ratio),
             "أدنى": o.price_min,
             "وسيط": o.price_median,
             "أعلى": o.price_max,
-            "السعر المقترَح": o.suggested_price if o.suggested_price is not None else "—",
+            "السعر المقترَح": (
+                "قديمة — حدّث الكشط" if o.stale_reason == "stale"
+                else (o.suggested_price if o.suggested_price is not None else "—")
+            ),
             "التقييم": round(o.rating_avg, 2) if o.rating_avg is not None else None,
             "لدينا": "نعم" if o.in_our_catalog else "لا",
         }
@@ -125,11 +138,22 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
     for idx, o in enumerate(opps):
         median = o.price_median or 0
         suggested = o.suggested_price
+        is_stale = (o.stale_reason == "stale")
         c_name, c_appr, c_val, c_edit = st.columns([5, 1.9, 1.8, 1.3])
         c_name.markdown(f"**{o.norm_name[:52]}**")
         prev = last.get(o.norm_name)
         if prev:
             c_name.caption(f"آخر قرار: {prev[0]} · {prev[1]:g} ر.س · {prev[2]}")
+
+        # ── بيانات قديمة: عطّل الاعتماد والتعديل — لا يُسجَّل قرار على بيانات قديمة ──
+        if is_stale:
+            c_name.caption("🕒 بيانات قديمة — حدّث الكشط قبل اتخاذ قرار")
+            c_appr.button("✅ موافقة", key=f"opp_appr_{idx}", disabled=True,
+                          use_container_width=True)
+            c_val.caption("—")
+            c_edit.button("✏️ تعديل", key=f"opp_editbtn_{idx}", disabled=True,
+                          use_container_width=True)
+            continue
 
         # ✅ موافقة بالسعر المقترَح (إن وُجد)
         if suggested is not None:
