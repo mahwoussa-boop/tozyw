@@ -25,7 +25,6 @@ from services.classification_service import ClassificationService, SplitResult
 from services.export_service import ExportService
 from services.matching_service import MatchingService
 from services.missing_service import MissingService
-from services.pricing_service import PricingService
 from services.scraper_service import ScraperService
 
 # ── خدمات v4 (المرحلة 0) ──────────────────────────────────────────
@@ -64,7 +63,6 @@ class Container:
     settings: Settings
     db: DatabaseManager
     classification: ClassificationService
-    pricing: PricingService
     audit: AuditService
     ai: AIService
     export: ExportService
@@ -159,12 +157,6 @@ def build_container(settings: Optional[Settings] = None) -> Container:
         settings=settings,
         db=db,
         classification=ClassificationService(),
-        pricing=PricingService(
-            competitor_modeler=competitor_modeler,
-            price_predictor=PriceTrendPredictor(db),
-            seasonal_engine=SeasonalPricingEngine(),
-            price_monitor=price_monitor,
-        ),
         audit=AuditService(),
         ai=ai,
         export=ExportService(),

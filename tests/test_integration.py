@@ -25,7 +25,7 @@ def _balanced_results() -> pd.DataFrame:
 
 def test_container_wires_all_services() -> None:
     c = build_container()
-    assert all([c.classification, c.pricing, c.audit, c.ai, c.export, c.db])
+    assert all([c.classification, c.audit, c.ai, c.export, c.db])
     assert isinstance(c.matching_for(["x"]), MatchingService)
 
 
