@@ -1,6 +1,8 @@
 """tests/test_export_service.py — اختبارات التصدير (P3)."""
 import pandas as pd
+import pytest
 
+import utils.send_log as _sl
 from services.export_service import (
     SALLA_SHAMEL_COLUMNS,
     ExportService,
@@ -10,6 +12,19 @@ from services.export_service import (
     to_make_payload,
     to_new_products_payload,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_send_log(monkeypatch, tmp_path):
+    """يعزل ``send_log`` إلى قاعدة مؤقتة لكل اختبار في هذا الملف.
+
+    اختبارات ``post_to_make`` تستدعي ``log_send`` (عبر ``_log_send_batch``)، وكانت
+    تكتب في ``pricing_v18.db`` الحيّ لأنها لم تُوجّه القاعدة — فلوّثت ``send_log``
+    بصفوف وهمية («س»/400، «دفعة تحديث» 200/202) مع **كل تشغيل للبوّابة**. هذا العزل
+    يُنهي التلوّث (نفس نمط ``tests/test_send_log_export.py``). دفاعيّ لأي اختبار لاحق."""
+    db = str(tmp_path / "sendlog.db")
+    monkeypatch.setattr(_sl, "get_data_db_path", lambda *_a, **_k: db)
+    _sl.init_send_log(db)
 
 
 def test_salla_columns_exact_count_and_first() -> None:
