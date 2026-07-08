@@ -352,6 +352,14 @@ def _product_factory(state: AppState, store: StateStore, container: Container) -
     product_factory.render(state, container=container)
 
 
+# إخفاء من القائمة فقط — لإعادة أي صفحة احذف اسمها من هنا (لا يحذف الصفحة ولا استيرادها).
+HIDDEN_PAGES: frozenset[str] = frozenset({
+    "⚡ أتمتة Make",
+    "🔄 الأتمتة الذكية",
+    "✨ مصنع المنتجات",
+})
+
+
 PAGES: dict[str, Callable[[AppState, StateStore, Container], None]] = {
     "📊 لوحة التحكم": _dashboard,
     "🆕 جديد عند المنافسين": _new_at_comp,
@@ -406,7 +414,12 @@ def _sidebar(state: AppState, container: Container) -> str:
     except Exception as exc:
         import logging
         logging.getLogger("app").debug("شريط الإشعارات تعذّر عرضه: %s", exc)
-    labels = list(PAGES.keys())
+    labels = [k for k in PAGES if k not in HIDDEN_PAGES]
+    # تطهير التنقل: مفتاح محفوظ يشير لصفحة مُخفاة ⇒ أعِده للافتراضي المحروس (يمنع خطأ الراديو).
+    if _NAV_KEY in st.session_state and st.session_state[_NAV_KEY] not in labels:
+        st.session_state[_NAV_KEY] = labels[0]
+    if state.current_page not in labels:  # لا تُبقِ الحالة مؤشِّرةً لصفحة مخفية
+        state.current_page = labels[0]
     # نُهيّئ المفتاح إن لم يكن موجوداً (أول تشغيل / جلسة جديدة).
     if _NAV_KEY not in st.session_state:
         page = state.current_page if state.current_page in labels else labels[0]
