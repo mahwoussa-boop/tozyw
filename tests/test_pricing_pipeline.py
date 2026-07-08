@@ -35,10 +35,14 @@ def temp_pricing_cache(tmp_path, monkeypatch):
 def _make_db(path: str) -> None:
     """ينشئ ``competitor_products_store`` بصفّين لمتجرين مختلفين."""
     conn = sqlite3.connect(path)
+    # يشمل الأعمدة الـ13 التي يقرؤها load_competitor_dfs بعد إسقاط SELECT *
+    # (agg_name/extracted_*/product_line تبقى NULL هنا — تكفي لاختبار التسمية/التجميع).
     conn.execute(
         "CREATE TABLE competitor_products_store ("
         "id INTEGER PRIMARY KEY, product_name TEXT, brand TEXT, category TEXT, "
-        "image_url TEXT, product_url TEXT, price REAL, competitor TEXT)"
+        "image_url TEXT, product_url TEXT, price REAL, competitor TEXT, "
+        "agg_name TEXT, extracted_brand TEXT, extracted_size TEXT, "
+        "extracted_gender TEXT, extracted_class TEXT, product_line TEXT)"
     )
     conn.executemany(
         "INSERT INTO competitor_products_store "

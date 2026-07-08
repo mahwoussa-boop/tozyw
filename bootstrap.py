@@ -270,10 +270,22 @@ def load_competitor_dfs(db_path: str) -> dict[str, pd.DataFrame]:
 
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"قاعدة المنافسين غير موجودة: {db_path}")
+    # ⚡ إسقاط أعمدة (perf): نقرأ الأعمدة الـ13 التي يستهلكها المحرّك فقط بدل
+    #    ``SELECT *`` (28 عموداً) — يخفض الذاكرة/الزمن ~النصف بلا تغيير سلوك.
+    #    CompIndex/enrich_known_brands يقرآن هذه الأعمدة حصراً؛ والبقية إمّا
+    #    يُعاد حسابها (norm_name/extracted_type) أو مسارها منفصل تماماً
+    #    (availability/rating_* عبر opportunity_service، image_urls عبر
+    #    CompetitorIntelligence باستعلامه الخاص). أعمدة إعادة التسمية الخمس
+    #    ضمن القائمة (product_name/price/image_url/product_url/competitor).
+    _COLS = (
+        "id, product_name, price, image_url, product_url, competitor, "
+        "brand, agg_name, extracted_brand, extracted_size, "
+        "extracted_gender, extracted_class, product_line"
+    )
     conn = sqlite3.connect(db_path)
     try:
         df = pd.read_sql_query(
-            "SELECT * FROM competitor_products_store WHERE price > 0", conn,
+            f"SELECT {_COLS} FROM competitor_products_store WHERE price > 0", conn,
         )
     finally:
         conn.close()
