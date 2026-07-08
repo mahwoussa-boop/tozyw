@@ -20,7 +20,8 @@ services/opportunity_service.py — «رادار الفرص» (قراءة فقط
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 # ── أوزان الدرجة (ثوابت شفّافة قابلة للضبط — لا أرقام سحرية مدفونة) ──────────
@@ -293,3 +294,30 @@ def latest_data_age_days(db_path: Optional[str] = None) -> Optional[float]:
             conn.close()
     except Exception:
         return None
+
+
+def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
+    """يعيد بناء opportunity_scores (كاش مشتق) وقت الكشط؛ DELETE+INSERT ذرّي؛ خطأ⇒0."""
+    from utils.data_paths import get_data_db_path
+    db_path = db_path or get_data_db_path("pricing_v18.db")
+    sf = [f.name for f in fields(Opportunity)]
+    cols, ph = ", ".join(sf + ["rebuilt_at"]), ", ".join(["?"] * (len(sf) + 1))
+    try:
+        ranked = rank_opportunities(_fetch_aggregates(db_path, 1))
+        ts = datetime.now(timezone.utc).isoformat()
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute(f"CREATE TABLE IF NOT EXISTS opportunity_scores ({cols})")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_nn ON opportunity_scores(norm_name)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_score ON opportunity_scores(score)")
+            rows = [[o.as_dict()[c] for c in sf] + [ts] for o in ranked]
+            with conn:
+                conn.execute("DELETE FROM opportunity_scores")
+                conn.executemany(f"INSERT INTO opportunity_scores ({cols}) VALUES ({ph})", rows)
+            return len(ranked)
+        finally:
+            conn.close()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("rebuild_opportunity_scores فشل: %s", exc)
+        return 0
