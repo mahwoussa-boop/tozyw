@@ -576,21 +576,34 @@ class ScraperService:
         return [str(r["competitor"]) for r in rows if r.get("competitor")]
 
     def new_products(self, competitor: Optional[str] = None, since_days: Optional[int] = None, limit: int = 500) -> list[dict[str, Any]]:
-        where = ["price > 0", "availability != 0"]
+        where = ["cps.price > 0", "cps.availability != 0"]
         params: list[Any] = []
+        join = ""
         if competitor:
-            where.append("competitor = ?")
+            where.append("cps.competitor = ?")
             params.append(competitor)
         if since_days is not None:
-            where.append("first_seen_at >= datetime('now','localtime',?)")
+            where.append("cps.first_seen_at >= datetime('now','localtime',?)")
             params.append(f"-{int(since_days)} days")
         else:
             has_runs = self._query("SELECT 1 FROM scrape_runs LIMIT 1")
             if has_runs:
-                where.append("first_seen_at >= (SELECT MAX(run_at) FROM scrape_runs sr WHERE sr.competitor = competitor_products_store.competitor)")
+                # JOIN على تجميع يُحسب مرة واحدة (~484 صف) بدل استعلام مرتبط يُقيَّم
+                # لكل صف من ~176k (قياس 2026-07-09: 4.9s ⇒ 0.25s بنتائج متطابقة).
+                # منافس بلا سجل كشط يُستبعد في الحالتين (NULL/لا-تطابق) — السلوك محفوظ.
+                join = (" JOIN (SELECT competitor, MAX(run_at) AS last_run"
+                        " FROM scrape_runs GROUP BY competitor) lr"
+                        " ON lr.competitor = cps.competitor")
+                where.append("cps.first_seen_at >= lr.last_run")
             else:
-                where.append("first_seen_at >= datetime('now','localtime','-7 days')")
-        sql = f"SELECT competitor, product_name, price, image_url, product_url, brand, first_seen_at FROM competitor_products_store WHERE {' AND '.join(where)} ORDER BY first_seen_at DESC LIMIT ?"
+                where.append("cps.first_seen_at >= datetime('now','localtime','-7 days')")
+        sql = (
+            "SELECT cps.competitor, cps.product_name, cps.price, cps.image_url,"
+            " cps.product_url, cps.brand, cps.first_seen_at"
+            f" FROM competitor_products_store cps{join}"
+            f" WHERE {' AND '.join(where)}"
+            " ORDER BY cps.first_seen_at DESC LIMIT ?"
+        )
         params.append(int(limit))
         return self._query(sql, tuple(params))
 

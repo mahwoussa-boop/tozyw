@@ -109,6 +109,40 @@ def test_new_oos_and_last_scrape_run(tmp_path) -> None:
     assert svc.last_scrape_run("غير-موجود") == {}
 
 
+def test_new_products_since_last_run_join(tmp_path) -> None:
+    """فرع «منذ آخر كشطة» (since_days=None): JOIN آخر جولة لكل منافس —
+    بعد آخر كشطة يظهر، قبلها لا، ومنافس بلا سجل كشط يُستبعد (سلوك NULL القديم)."""
+    import sqlite3
+    db = tmp_path / "comp.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE competitor_products_store ("
+        "id INTEGER PRIMARY KEY, competitor TEXT, product_name TEXT, price REAL, "
+        "image_url TEXT, product_url TEXT, brand TEXT, "
+        "first_seen_at TEXT, updated_at TEXT, availability INTEGER DEFAULT 1)"
+    )
+    con.execute(
+        "INSERT INTO competitor_products_store(competitor,product_name,price,product_url,"
+        "first_seen_at,availability) VALUES "
+        "('س1','بعد الكشطة',100,'u1',datetime('now','localtime'),1),"
+        "('س1','قبل الكشطة',90,'u2',datetime('now','localtime','-2 days'),1),"
+        "('س2','منافس بلا كشطات',70,'u3',datetime('now','localtime'),1)"
+    )
+    con.execute(
+        "CREATE TABLE scrape_runs(id INTEGER PRIMARY KEY, competitor TEXT, run_at TEXT, "
+        "total_seen INTEGER, new_count INTEGER, oos_count INTEGER)"
+    )
+    con.execute(
+        "INSERT INTO scrape_runs(competitor,run_at) VALUES "
+        "('س1',datetime('now','localtime','-1 hours'))"
+    )
+    con.commit(); con.close()
+
+    svc = ScraperService(links_file=tmp_path / "c.json", competitor_db=db)
+    got = svc.new_products()  # منذ آخر كشطة
+    assert [r["product_name"] for r in got] == ["بعد الكشطة"]
+
+
 def test_list_unlinked(tmp_path) -> None:
     """list_unlinked يعيد المنافسين بلا mahally_store_id فقط."""
     import json
