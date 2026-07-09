@@ -45,6 +45,80 @@ def group_stockouts(
     return out[:limit] if limit and limit > 0 else out
 
 
+# ── الملخّص اليومي غير العاجل (النصف الثاني من م5: «الباقي ملخّص يومي») ────────
+# نافذة الملخّص بالساعات — يوم واحد: أقدم من هذا يظهر في ملخّص أمسه لا اليوم.
+DIGEST_WINDOW_HOURS = 24
+
+
+def rank_movers(hits: list[tuple], limit: int = 5) -> list[dict[str, Any]]:
+    """يرتّب تحرّكات الأسعار ``(منافس, اسم, قديم, جديد, وقت)`` بأكبر نسبة تغيّر (دالة خالصة).
+
+    لكل منتج يُحتفظ بأكبر تحرّك واحد (بالقيمة المطلقة)؛ سعر قديم/جديد ≤0 أو غير
+    رقمي ⇒ يُهمل الصف (بيانات كشط فاسدة لا تدخل الملخّص). ``limit<=0`` ⇒ الكل.
+    """
+    best: dict[str, dict[str, Any]] = {}
+    for comp, nn, old, new, ts in hits:
+        try:
+            old_f, new_f = float(old), float(new)
+        except (TypeError, ValueError):
+            continue
+        if old_f <= 0 or new_f <= 0:
+            continue
+        pct = round((new_f - old_f) / old_f * 100.0, 1)
+        cur = best.get(str(nn))
+        if cur is None or abs(pct) > abs(cur["pct"]):
+            best[str(nn)] = {
+                "name": str(nn), "competitor": str(comp),
+                "old": old_f, "new": new_f, "pct": pct, "at": str(ts),
+            }
+    out = sorted(best.values(), key=lambda x: abs(x["pct"]), reverse=True)
+    return out[:limit] if limit and limit > 0 else out
+
+
+def daily_digest(
+    hours: int = DIGEST_WINDOW_HOURS,
+    limit: int = 5,
+    db_path: Optional[str] = None,
+) -> dict[str, Any]:
+    """ملخّص السوق غير العاجل خلال ``hours`` ساعة: عدّادات الأحداث العامة +
+    أكبر تحرّكات أسعار على منتجات **نبيعها** (تقاطع set كالنفاد — لا JOIN).
+
+    الناتج ``{"counts": {حدث: عدد}, "movers": [...]}``؛ أي خطأ ⇒ ``{}`` — لا كسر للوحة.
+    """
+    try:
+        if db_path is None:
+            from utils.data_paths import get_data_db_path
+            db_path = get_data_db_path("pricing_v18.db")
+        ro = sqlite3.connect(
+            "file:" + str(db_path).replace("\\", "/") + "?mode=ro", uri=True)
+        try:
+            since = (f"-{int(hours)} hours",)
+            counts = {
+                str(ev): int(n)
+                for ev, n in ro.execute(
+                    "SELECT event, COUNT(*) FROM product_signal_events"
+                    " WHERE run_at >= datetime('now', ?) GROUP BY event", since)
+            }
+            ours = {
+                str(r[0]).strip().lower()
+                for r in ro.execute(
+                    "SELECT norm_name FROM our_catalog WHERE norm_name IS NOT NULL")
+            }
+            moves = ro.execute(
+                "SELECT competitor, norm_name, old_val, new_val, run_at"
+                " FROM product_signal_events"
+                " WHERE event IN ('price_up','price_down')"
+                " AND run_at >= datetime('now', ?)", since,
+            ).fetchall()
+        finally:
+            ro.close()
+        hits = [m for m in moves if str(m[1] or "").strip().lower() in ours]
+        return {"counts": counts, "movers": rank_movers(hits, limit=limit)}
+    except Exception as exc:
+        logger.warning("تعذّر حساب ملخّص السوق اليومي (يُعاد فارغاً): %s", exc)
+        return {}
+
+
 def urgent_stockouts(
     days: int = HOT_WINDOW_DAYS,
     limit: int = 20,

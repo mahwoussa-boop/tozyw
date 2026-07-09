@@ -16,17 +16,23 @@ def _ts(days_ago: int = 0, minutes: int = 0) -> str:
             ).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _mk_db(tmp_path, ours, events):
+def _mk_db(tmp_path, ours, events, moves=()):
     db = str(tmp_path / "a.db")
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE our_catalog (norm_name TEXT)")
     conn.executemany("INSERT INTO our_catalog VALUES (?)", [(o,) for o in ours])
     conn.execute("""CREATE TABLE product_signal_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        competitor TEXT, norm_name TEXT, run_at TEXT, event TEXT)""")
+        competitor TEXT, norm_name TEXT, run_at TEXT, event TEXT,
+        old_val REAL, new_val REAL)""")
     conn.executemany(
         "INSERT INTO product_signal_events (competitor, norm_name, run_at, event)"
         " VALUES (?,?,?,?)", events)
+    if moves:  # صفوف تحرّك سعر كاملة (منافس, اسم, وقت, حدث, قديم, جديد)
+        conn.executemany(
+            "INSERT INTO product_signal_events"
+            " (competitor, norm_name, run_at, event, old_val, new_val)"
+            " VALUES (?,?,?,?,?,?)", moves)
     conn.commit(); conn.close()
     return db
 
@@ -75,3 +81,60 @@ def test_urgent_stockouts_case_insensitive_match(tmp_path):
 
 def test_urgent_stockouts_failopen(tmp_path):
     assert als.urgent_stockouts(db_path=str(tmp_path / "missing.db")) == []
+
+
+# ── الملخّص اليومي: الطبقة النقيّة ──────────────────────────────────────────
+def test_rank_movers_biggest_move_per_product_sorted():
+    hits = [
+        ("متجر1", "عطر أ", 100.0, 90.0, "2026-07-09 10:00:00"),   # -10%
+        ("متجر2", "عطر أ", 100.0, 60.0, "2026-07-09 11:00:00"),   # -40% ← الأكبر لعطر أ
+        ("متجر1", "عطر ب", 50.0, 60.0, "2026-07-09 09:00:00"),    # +20%
+    ]
+    out = als.rank_movers(hits)
+    assert [m["name"] for m in out] == ["عطر أ", "عطر ب"]  # ترتيب بـ|النسبة|
+    assert out[0]["pct"] == -40.0 and out[0]["competitor"] == "متجر2"
+    assert out[1]["pct"] == 20.0
+    assert als.rank_movers(hits, limit=1) == out[:1]
+    assert als.rank_movers([]) == []
+
+
+def test_rank_movers_ignores_corrupt_prices():
+    hits = [
+        ("م", "عطر أ", 0, 50.0, "2026-07-09 10:00:00"),       # قديم=0 ⇒ يُهمل
+        ("م", "عطر ب", None, 50.0, "2026-07-09 10:00:00"),    # قديم=None ⇒ يُهمل
+        ("م", "عطر ج", 80.0, -5.0, "2026-07-09 10:00:00"),    # جديد سالب ⇒ يُهمل
+        ("م", "عطر د", "نص", 50.0, "2026-07-09 10:00:00"),    # غير رقمي ⇒ يُهمل
+    ]
+    assert als.rank_movers(hits) == []
+
+
+# ── الملخّص اليومي: القاعدة (تقاطع كتالوجنا + العدّادات + النافذة) ────────────
+def test_daily_digest_movers_only_ours_counts_all(tmp_path):
+    db = _mk_db(
+        tmp_path,
+        ours=["عطر نبيعه"],
+        events=[("سولارا", "أي منتج", _ts(0, 30), "stock_out")],
+        moves=[
+            ("سولارا", "عطر نبيعه", _ts(0, 10), "price_down", 100.0, 80.0),  # ✅ لنا −20%
+            ("نواعم", "عطر لا نبيعه", _ts(0, 10), "price_up", 50.0, 99.0),  # ليس لنا
+            ("سولارا", "عطر نبيعه", _ts(0, 10) , "price_down", 0, 80.0),    # فاسد ⇒ يُهمل
+        ],
+    )
+    d = als.daily_digest(hours=24, db_path=db)
+    assert d["counts"]["stock_out"] == 1 and d["counts"]["price_down"] == 2
+    assert d["counts"]["price_up"] == 1  # العدّادات عامة (كل المنافسين)
+    assert [m["name"] for m in d["movers"]] == ["عطر نبيعه"]  # التحرّكات لنا فقط
+    assert d["movers"][0]["pct"] == -20.0
+
+
+def test_daily_digest_window_respected(tmp_path):
+    db = _mk_db(
+        tmp_path, ours=["عطر نبيعه"], events=[],
+        moves=[("سولارا", "عطر نبيعه", _ts(3), "price_down", 100.0, 80.0)],  # قبل 3 أيام
+    )
+    d = als.daily_digest(hours=24, db_path=db)
+    assert d == {"counts": {}, "movers": []}
+
+
+def test_daily_digest_failopen(tmp_path):
+    assert als.daily_digest(db_path=str(tmp_path / "missing.db")) == {}
