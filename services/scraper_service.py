@@ -241,8 +241,14 @@ class ScraperService:
     def validate_store(self, store_id: int) -> dict[str, Any]:
         return self._mahally_scraper().get_store_info(store_id)
 
-    def scrape_and_save(self, competitor: Competitor) -> int:
-        """يكشط متجراً حسب مصدره ويحفظه."""
+    def scrape_and_save(self, competitor: Competitor, rebuild: bool = True) -> int:
+        """يكشط متجراً حسب مصدره ويحفظه.
+
+        ``rebuild=False`` تمرّره الجولة (``scrape_all``) حصراً: إعادة بناء كاش
+        الفرص تكلف ~80 ثانية (قياس 2026-07-09) — لكل-منافس داخل جولة تحوّل
+        3.5 دقيقة كشط إلى ~45 دقيقة؛ الجولة تعيد البناء مرة واحدة في نهايتها.
+        الكشط المفرد (زر متجر واحد) يبقى ``True`` — سلوكه لم يتغيّر.
+        """
         if competitor.source == "mahally" and competitor.mahally_store_id:
             count = self._scrape_mahally(competitor)
         elif competitor.source in ("noon", "amazon_sa", "jarir", "extra"):
@@ -255,7 +261,7 @@ class ScraperService:
             logger.warning("Unsupported source for %s: %s", competitor.name, competitor.source)
             return 0
         # خطاف إضافي بحت: إعادة بناء كاش الفرص بعد كشط ناجح — لا يمسّ القفل، وفشله لا يُفشل الكشط.
-        if count > 0:
+        if rebuild and count > 0:
             try:
                 import time as _t
                 from services.opportunity_service import rebuild_opportunity_scores
@@ -463,10 +469,22 @@ class ScraperService:
                 if progress_cb is not None:
                     progress_cb(i, len(comps), comp.name)
                 try:
-                    results[comp.name] = self.scrape_and_save(comp)
+                    results[comp.name] = self.scrape_and_save(comp, rebuild=False)
                 except Exception as exc:
                     logger.error("Scrape failed for %s: %s", comp.name, exc)
                     results[comp.name] = -1
+            # ── كاش الفرص مرة واحدة لنهاية الجولة (بدل ~80s × كل منافس) ──
+            if any(v > 0 for v in results.values()):
+                try:
+                    from services.opportunity_service import rebuild_opportunity_scores
+                    _t0 = time.time()
+                    _n = rebuild_opportunity_scores()
+                    logger.info(
+                        "🎯 كاش الفرص (نهاية الجولة): %d صفّ في %.0fs",
+                        _n, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("إعادة بناء كاش الفرص فشلت (تجاهل): %s", exc)
             # ── تحديث حرارة المنافسين لجولة الكشط القادمة (لا يمسّ النتائج) ──
             try:
                 from services.volatility_service import rebuild_competitor_heat
