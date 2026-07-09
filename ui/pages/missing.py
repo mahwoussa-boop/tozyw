@@ -756,6 +756,87 @@ def _render_review_duplicates() -> None:
                 st.rerun()
 
 
+_OWNED_CACHE_KEY = "_owned_matches"
+_OWNED_SIG_KEY = "_owned_matches_sig"
+_OWNED_DISMISSED_KEY = "_owned_dismissed"
+
+
+def _render_owned_elsewhere(missing_df: pd.DataFrame, state: AppState) -> None:
+    """لوحة «قد تملكه باسم آخر» — تُصلح دقّة المفقودات دون فقدان بيانات.
+
+    تفحص كل منتج مفقود بمطابقة دقيقة (حجم+تركيز+جنس+كلمات مميّزة متساوية) عبر
+    ``services.ownership_matcher`` لتكشف ما نملكه فعلاً باسم مكتوب مختلف. لكل عنصر:
+    «🗑️ أملكه» = إخفاء ناعم قابل للتراجع (لا حذف) فيخرج من المفقودات ويظهر في «تمت
+    المعالجة»؛ «✅ جديد» = إبقاؤه (استبعاد من هذه القائمة فقط، جلسةً). الفحص خلف زر
+    (ثقيل على كتالوج كبير) ومُخبّأ. آمنة تماماً: أي خطأ لا يكسر الصفحة.
+    """
+    import streamlit as st
+
+    if not isinstance(missing_df, pd.DataFrame) or missing_df.empty:
+        return
+    our_df = getattr(state, "our_catalog", None)
+    if our_df is None or (hasattr(our_df, "empty") and our_df.empty):
+        return
+
+    sig = (len(missing_df), len(our_df))
+    with st.expander("🔁 قد تملكه باسم آخر — فحص دقيق للمكرّرات", expanded=False):
+        st.caption(
+            "يفحص كل منتج مفقود بدقّة (الحجم والتركيز والجنس والاسم) ليكشف ما تملكه "
+            "فعلاً باسم مكتوب مختلف — فلا يظهر لك كمفقود خطأً. لا حذف: «أملكه» إخفاء "
+            "قابل للتراجع من «تمت المعالجة»."
+        )
+        run = st.button("🔍 ابدأ الفحص الدقيق", key="owned_scan",
+                        use_container_width=True)
+        if not run and st.session_state.get(_OWNED_SIG_KEY) != sig:
+            return  # لم يُطلب الفحص بعد (لا نُثقل كل تحميل صفحة)
+
+        if st.session_state.get(_OWNED_SIG_KEY) != sig:
+            with st.spinner("فحص دقيق للمطابقات… قد يستغرق دقيقة على كتالوج كبير"):
+                from services.ownership_matcher import find_owned_matches
+                st.session_state[_OWNED_CACHE_KEY] = find_owned_matches(missing_df, our_df)
+                st.session_state[_OWNED_SIG_KEY] = sig
+                st.session_state[_OWNED_DISMISSED_KEY] = set()
+
+        dismissed = st.session_state.get(_OWNED_DISMISSED_KEY, set())
+        matches = [
+            m for m in st.session_state.get(_OWNED_CACHE_KEY, [])
+            if not state.is_hidden(m.comp_name) and m.comp_name not in dismissed
+        ]
+        if not matches:
+            st.success("✅ لا مكرّرات متبقّية — قسم المفقودات نظيف مما تملكه باسم آخر.")
+            return
+
+        st.markdown(f"**{len(matches)}** منتجاً مفقوداً يبدو أنك تملكه باسم آخر:")
+        if st.button(f"🗑️ أملكها كلها — أزِل الـ{len(matches)} من المفقودات",
+                     key="owned_hide_all", use_container_width=True):
+            for m in matches:
+                state.hide(m.comp_name)
+                state.log_action(key=m.comp_name, name=m.comp_name,
+                                 action="أملكه باسم آخر",
+                                 detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
+            state.persist_results()
+            st.rerun()
+
+        for i, m in enumerate(matches[:100]):
+            c1, c2, c3 = st.columns([6, 2, 2])
+            c1.markdown(
+                f"**{m.comp_name}**<br><span style='color:#8a8a8a;font-size:12px'>"
+                f"عندك: {m.our_name}</span>", unsafe_allow_html=True,
+            )
+            if c2.button("🗑️ أملكه", key=f"own_hide_{i}", use_container_width=True):
+                state.hide(m.comp_name)
+                state.log_action(key=m.comp_name, name=m.comp_name,
+                                 action="أملكه باسم آخر",
+                                 detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
+                state.persist_results()
+                st.rerun()
+            if c3.button("✅ جديد", key=f"own_keep_{i}", use_container_width=True):
+                dismissed = set(st.session_state.get(_OWNED_DISMISSED_KEY, set()))
+                dismissed.add(m.comp_name)
+                st.session_state[_OWNED_DISMISSED_KEY] = dismissed
+                st.rerun()
+
+
 def render(
     state: AppState,
     missing_df: pd.DataFrame,
@@ -785,6 +866,9 @@ def render(
 
     # ── لوحة «محتمل مكرّر» (ما حجبته بوابة منع التكرار — يظهر للمراجعة) ──
     _render_review_duplicates()
+
+    # ── لوحة «قد تملكه باسم آخر» (مطابقة دقيقة — دقّة المفقودات دون فقدان بيانات) ──
+    _render_owned_elsewhere(missing_df, state)
 
     # ── صف الفلاتر المدمج (ثقة + تصدير + أدوات AI) ──
     fc1, fc2 = st.columns([3, 2])
