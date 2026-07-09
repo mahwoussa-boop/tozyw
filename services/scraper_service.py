@@ -452,6 +452,12 @@ class ScraperService:
                 comps = [c for c in comps if c.source in sources and c.is_active]
             else:
                 comps = [c for c in comps if c.is_active]
+            # ── جدولة تتنفّس: الأسخن حركةً أولاً (fail-open بالترتيب الأصلي) ──
+            try:
+                from services.volatility_service import heat_order, order_by_heat
+                comps = order_by_heat(comps, heat_order())
+            except Exception as exc:
+                logger.warning("ترتيب الحرارة تعذّر (يُكمل بالترتيب الأصلي): %s", exc)
             results: dict[str, int] = {}
             for i, comp in enumerate(comps):
                 if progress_cb is not None:
@@ -461,6 +467,13 @@ class ScraperService:
                 except Exception as exc:
                     logger.error("Scrape failed for %s: %s", comp.name, exc)
                     results[comp.name] = -1
+            # ── تحديث حرارة المنافسين لجولة الكشط القادمة (لا يمسّ النتائج) ──
+            try:
+                from services.volatility_service import rebuild_competitor_heat
+                _nh = rebuild_competitor_heat()
+                logger.info("🌡️ حرارة المنافسين: %d متجراً", _nh)
+            except Exception as exc:
+                logger.warning("إعادة بناء الحرارة فشلت (تجاهل): %s", exc)
             return results
         finally:
             try:
