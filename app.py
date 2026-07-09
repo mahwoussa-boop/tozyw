@@ -41,26 +41,12 @@ from ui.pages import (
 )
 from ui.reconcile import reconcile_state
 from ui.state_manager import AppState, StateStore, StreamlitStore
-from utils.access_gate import get_access_code, verify_code
 
 st.set_page_config(
     page_title="مهووس — التسعير الذكي v2", page_icon="🧪", layout="wide",
 )
 
-# ── بوابة الدخول: APP_ACCESS_CODE (فشل-مفتوح عند الغياب كي لا يُقفل المالك) ──
-_access_code = get_access_code()
-if not _access_code:
-    st.warning("⚠️ التطبيق يعمل بلا كود دخول — اضبط APP_ACCESS_CODE في .env أو secrets.toml")
-elif st.session_state.get("_authed") is not True:
-    st.markdown("### 🔒 «مهووس» — أدخل كود الدخول")
-    _entered = st.text_input("كود الدخول", type="password", key="_access_input")
-    if st.button("دخول", key="_access_btn", type="primary", use_container_width=True):
-        if verify_code(_entered, _access_code):
-            st.session_state["_authed"] = True
-            st.rerun()
-        else:
-            st.error("❌ كود غير صحيح")
-    st.stop()  # لا تُعرض أي صفحة قبل الدخول
+# بوابة كود الدخول أُزيلت بقرار المالك (2026-07-09) — التطبيق محلي/شبكة منزلية.
 
 
 @st.cache_resource(show_spinner=False)

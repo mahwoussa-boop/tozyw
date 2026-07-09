@@ -15,7 +15,6 @@ from ui.state_manager import AppState
 
 def _boot_with_small_state():
     at = AppTest.from_file("app.py", default_timeout=60)
-    at.session_state["_authed"] = True
     s = AppState()
     s.sections = {"price_raise": pd.DataFrame(
         {"المنتج": ["منتج"], "السعر": [100.0], "سعر_المنافس": [80.0]})}
