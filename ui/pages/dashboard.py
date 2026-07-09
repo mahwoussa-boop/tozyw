@@ -671,6 +671,75 @@ def _render_urgent_stockouts(state: AppState) -> None:
     )
 
 
+_digest_cache: Any = None  # كاش كسول (نفس نمط _get_stockout_cache)
+
+
+def _get_digest_cache() -> Any:
+    """نسخة ``daily_digest`` مُخزّنة (ttl=15د) — لا مسح للأحداث كل تفاعل."""
+    global _digest_cache
+    if _digest_cache is None:
+        import streamlit as st
+
+        @st.cache_data(ttl=900, show_spinner=False)
+        def _fetch() -> dict:
+            from services.alert_service import daily_digest
+            return daily_digest()
+
+        _digest_cache = _fetch
+    return _digest_cache
+
+
+def _render_market_digest(state: AppState) -> None:
+    """📰 ملخّص السوق اليومي — غير العاجل مجمّعاً (Expander مطويّ: تجميع لا إزعاج)."""
+    import streamlit as st
+
+    try:
+        digest = _get_digest_cache()() or {}
+    except Exception:
+        return
+    counts, movers = digest.get("counts") or {}, digest.get("movers") or []
+    if not counts and not movers:
+        return  # لا أحداث خلال ٢٤ ساعة ⇒ صمت (لا قسم فارغاً)
+    parts = [
+        f"{icon} {int(counts[key]):,} {label}"
+        for key, label, icon in (
+            ("price_down", "خفض سعر", "🔻"), ("price_up", "رفع سعر", "🔺"),
+            ("back_in_stock", "عاد للتوفر", "📦"), ("stock_out", "نفد", "⛔"),
+        ) if int(counts.get(key, 0) or 0) > 0
+    ]
+    with st.expander("📰 ملخّص السوق — آخر ٢٤ ساعة", expanded=False):
+        if parts:
+            st.caption(" · ".join(parts) + " — عند كل المنافسين")
+        if not movers:
+            return
+        st.caption("أكبر تحرّكات الأسعار على منتجات **تبيعها**:")
+        cards = ""
+        for m in movers[:5]:
+            down = m["new"] < m["old"]  # منافس خفض ⇒ تهديد؛ رفع ⇒ فرصة رفع
+            color = "#EF4444" if down else "#10B981"
+            verdict = "خفض المنافس — راقب سعرك" if down else "رفع المنافس — فرصة رفع"
+            cards += (
+                f'<div style="display:flex;align-items:center;gap:14px;'
+                f'background:rgba(22,22,26,.9);border:1px solid #1F2937;'
+                f'border-right:3px solid {color};border-radius:12px;'
+                f'padding:10px 14px;margin:8px 0;direction:rtl">'
+                f'<div style="flex:1;min-width:0">'
+                f'<div style="font-size:.95rem;font-weight:700;color:#E2E8F0;'
+                f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+                f'{_h(m["name"])}</div>'
+                f'<div style="font-size:.76rem;color:#94A3B8;margin-top:2px">'
+                f'🏬 {_h(m["competitor"])} · {m["old"]:,.0f} ← {m["new"]:,.0f} ر.س'
+                f' · {_h(verdict)}</div></div>'
+                f'<div style="text-align:center;min-width:80px;flex-shrink:0">'
+                f'<div style="font-size:1.25rem;font-weight:900;color:{color};'
+                f'line-height:1">{m["pct"]:+.0f}%</div></div></div>'
+            )
+        st.markdown(
+            f'<div style="font-family:Tajawal,sans-serif;margin:2px 0 8px">{cards}</div>',
+            unsafe_allow_html=True,
+        )
+
+
 def _render_threats(state: AppState) -> None:
     """أهم 5 تهديدات (منتجات بسعر أعلى من المنافس)."""
     import streamlit as st
@@ -830,6 +899,7 @@ def render(state: AppState, *, on_analyze: Optional[Callable[..., Any]] = None) 
     _render_kpis(state)
     _render_urgent(state)
     _render_urgent_stockouts(state)
+    _render_market_digest(state)
     _render_threats(state)
     _render_competitors(state)
     _render_recent_activity(state)
