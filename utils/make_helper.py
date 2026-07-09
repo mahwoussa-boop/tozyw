@@ -85,6 +85,14 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
     if not url:
         return {"success": False, "message": "❌ Webhook URL غير محدد",
                 "status_code": 0, "body": "", "state": "failed", "product_id": None}
+    # ── السياج الظِّلّي (م2): تدوين فقط — لا يغيّر السعر ولا يمنع الإرسال ──
+    try:
+        from services.pricing_shadow import record_shadow
+        if isinstance(payload, dict):
+            record_shadow(payload.get("products") or payload.get("data") or [],
+                          path="helper")
+    except Exception:
+        pass
     try:
         headers = {"Content-Type": "application/json"}
         resp = requests.post(url, json=payload, headers=headers, timeout=TIMEOUT)

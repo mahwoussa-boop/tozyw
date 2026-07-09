@@ -356,6 +356,12 @@ class ExportService:
             products = kept
             if not products:  # الكل مكرّر موجود مسبقاً — لا POST، والمنتج قائم فعلاً
                 return {"success": True, "status_code": 0, "body": "", "skipped_duplicate": True}
+        # ── السياج الظِّلّي (م2): تدوين فقط — لا يغيّر السعر ولا يمنع الإرسال ──
+        try:
+            from services.pricing_shadow import record_shadow
+            record_shadow(products, path=f"export.{wtype}")
+        except Exception:
+            pass
         poster = self._poster
         if poster is None:  # pragma: no cover - شبكة حقيقية
             import requests

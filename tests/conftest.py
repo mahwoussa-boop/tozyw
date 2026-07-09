@@ -23,3 +23,15 @@ def _close_global_db_conn():
             _engine._close_db_conn()
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def _shadow_db_isolated(monkeypatch, tmp_path):
+    """يعزل السياج الظِّلّي عن pricing_v18.db الحقيقية في كل الاختبارات.
+    اختبارات الظلّ نفسها تمرّر db_path صريحاً فلا تتأثر بهذا العزل."""
+    try:
+        import services.pricing_shadow as _ps
+        monkeypatch.setattr(_ps, "_default_db",
+                            lambda: str(tmp_path / "shadow_isolated.db"))
+    except Exception:
+        pass
