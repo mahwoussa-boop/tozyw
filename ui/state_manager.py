@@ -25,14 +25,16 @@ _SNAPSHOT_PATH = DATA_DIR / "ui_session.json"
 def _serialize_snapshot(snapshot: dict) -> dict:
     """Convert snapshot to JSON-serializable dict."""
     result = {}
+    # force_ascii=False: افتراضي باندا يحوّل كل حرف عربي إلى ‎\uXXXX (تضخيم ~3×
+    # لبيانات عربية الأغلب — قياس 2026-07-09: كتالوجنا 187MB⇒84MB بدورة مطابقة).
     for key, value in snapshot.items():
         if isinstance(value, pd.DataFrame):
-            result[key] = {"__type__": "DataFrame", "data": value.to_json(orient="split")}
+            result[key] = {"__type__": "DataFrame", "data": value.to_json(orient="split", force_ascii=False)}
         elif isinstance(value, dict):
             result[key] = {}
             for k, v in value.items():
                 if isinstance(v, pd.DataFrame):
-                    result[key][k] = {"__type__": "DataFrame", "data": v.to_json(orient="split")}
+                    result[key][k] = {"__type__": "DataFrame", "data": v.to_json(orient="split", force_ascii=False)}
                 else:
                     result[key][k] = v
         elif isinstance(value, set):
@@ -230,11 +232,14 @@ class AppState:
         """
         if not self.sections:
             return False
-        # تخسيس اللقطة: عمود «الوصف» (~95MB مُسلسَلاً، بلا قارئ حي من اللقطة)
-        # يُسقَط من النسخة المُسلسَلة فقط — drop يعيد نسخة والكتالوج الحي لا يُمَس.
+        # تخسيس اللقطة: عمودا الوصف («الوصف» ~95MB، «وصف صفحة المنتج» ~73MB —
+        # grep 2026-07-09: صفر قرّاء في المستودع) يُسقَطان من النسخة المُسلسَلة فقط —
+        # drop يعيد نسخة والكتالوج الحي لا يُمَس، وإعادة رفع الكتالوج تعيدهما.
         oc = self.our_catalog
-        if oc is not None and "الوصف" in getattr(oc, "columns", ()):
-            oc = oc.drop(columns=["الوصف"])
+        _slim = [c for c in ("الوصف", "وصف صفحة المنتج")
+                 if c in getattr(oc, "columns", ())]
+        if oc is not None and _slim:
+            oc = oc.drop(columns=_slim)
         snapshot = {
             "our_catalog": oc,
             "sections": self.sections,
