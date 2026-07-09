@@ -610,6 +610,67 @@ def _render_urgent(state: AppState) -> None:
     )
 
 
+_stockout_cache: Any = None  # كاش كسول (هويّة ثابتة عبر التشغيلات — نمط _get_quality_cache)
+
+
+def _get_stockout_cache() -> Any:
+    """نسخة ``urgent_stockouts`` مُخزّنة (ttl=15د) — لا مسح 103k حدث كل تفاعل."""
+    global _stockout_cache
+    if _stockout_cache is None:
+        import streamlit as st
+
+        @st.cache_data(ttl=900, show_spinner=False)
+        def _fetch() -> list:
+            from services.alert_service import urgent_stockouts
+            return urgent_stockouts()
+
+        _stockout_cache = _fetch
+    return _stockout_cache
+
+
+def _render_urgent_stockouts(state: AppState) -> None:
+    """🔥 نفد عند المنافس ومتوفر عندك — أعلى إشارة بيع لحظية (حالة فارغة صامتة)."""
+    import streamlit as st
+
+    try:
+        rows = _get_stockout_cache()()
+    except Exception:
+        return
+    if not rows:
+        return
+    st.subheader("🔥 نفد عند المنافس — ومتوفر عندك")
+    st.caption(
+        f"منتجات تبيعها نفد مخزونها عند منافسين خلال آخر ٧ أيام "
+        f"({len(rows)} منتجاً) — أولوية عرض/سعر."
+    )
+    cards = ""
+    for r in rows[:5]:
+        stores = "، ".join(r["stores"][:3])
+        more = f" +{r['n_stores'] - 3}" if r["n_stores"] > 3 else ""
+        day = str(r["last_at"])[:10]
+        cards += (
+            f'<div style="display:flex;align-items:center;gap:14px;'
+            f'background:linear-gradient(180deg,rgba(245,158,11,.07),rgba(22,22,26,.9));'
+            f'border:1px solid #1F2937;border-right:3px solid #F59E0B;border-radius:12px;'
+            f'padding:10px 14px;margin:8px 0;direction:rtl">'
+            f'<div style="flex:1;min-width:0">'
+            f'<div style="font-size:1rem;font-weight:700;color:#E2E8F0;'
+            f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+            f'{_h(r["name"])}</div>'
+            f'<div style="font-size:.76rem;color:#94A3B8;margin-top:2px">'
+            f'🏬 نفد عند: {_h(stores)}{more} · آخر رصد {_h(day)}</div>'
+            f'</div>'
+            f'<div style="text-align:center;min-width:90px;flex-shrink:0">'
+            f'<div style="font-size:1.35rem;font-weight:900;color:#F59E0B;line-height:1">'
+            f'{r["n_stores"]}<small style="font-size:.58rem;color:#94A3B8"> متجر نافد</small>'
+            f'</div></div></div>'
+        )
+    st.markdown(
+        f'<div style="font-family:Tajawal,sans-serif;margin:4px 0 14px">{cards}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _render_threats(state: AppState) -> None:
     """أهم 5 تهديدات (منتجات بسعر أعلى من المنافس)."""
     import streamlit as st
@@ -768,6 +829,7 @@ def render(state: AppState, *, on_analyze: Optional[Callable[..., Any]] = None) 
     _render_quick_stats(state)
     _render_kpis(state)
     _render_urgent(state)
+    _render_urgent_stockouts(state)
     _render_threats(state)
     _render_competitors(state)
     _render_recent_activity(state)
