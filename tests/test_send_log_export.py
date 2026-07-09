@@ -2,7 +2,7 @@
 
 يثبّت أن مسار أزرار الواجهة (المتجاوز لـmake_helper) صار يُدوَّن في send_log:
 - تدوين المنتجات الجديدة (data) صفاً لكل منتج بمفاتيح سلة العربية.
-- تدوين التحديث (products) صفاً ملخّصاً واحداً للدفعة.
+- تدوين التحديث (products) صفاً لكل منتج مع السعر المُرسَل (العمود الفقري للتغذية الراجعة).
 - حارس تكرار الـSKU على حمولات data فقط (إسقاط + skipped_duplicate بلا POST).
 - صمود الإرسال عند فشل التدوين + تدوين فشل الاتصال.
 
@@ -50,15 +50,17 @@ def test_post_to_make_logs_new(monkeypatch, tmp_path):
     assert len(posts) == 1
 
 
-def test_post_to_make_logs_update_batch_summary(monkeypatch, tmp_path):
+def test_post_to_make_logs_update_row_per_product(monkeypatch, tmp_path):
     db = _tmp_db(monkeypatch, tmp_path)
     posts = []
     _svc(posts).post_to_make(
         "http://hook",
-        [{"name": "A", "product_id": "5"}, {"name": "B", "product_id": "6"}],
+        [{"name": "A", "product_id": "5", "price": 50.0},
+         {"name": "B", "product_id": "6", "price": 60.0}],
         envelope="products")
-    assert _rows(db, "webhook_type,success,http_status") == [("update", 1, 200)]
-    assert len(posts) == 1  # POST واحد للدفعة ⇒ صف تدوين واحد
+    assert _rows(db, "webhook_type,sku,price,success,http_status") == [
+        ("update", "5", 50.0, 1, 200), ("update", "6", 60.0, 1, 200)]
+    assert len(posts) == 1  # POST واحد للدفعة — والتدوين صف لكل منتج (العمود الفقري)
 
 
 def test_post_to_make_skips_duplicate_no_post(monkeypatch, tmp_path):

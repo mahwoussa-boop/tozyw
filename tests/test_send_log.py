@@ -149,11 +149,33 @@ def test_logging_failure_does_not_break_send(monkeypatch, tmp_path):
     assert out["success"] is True and out["sent"] == 1   # التدوين الفاشل لم يمنع الإرسال
 
 
-# ── تكامل make_helper: تدوين تحديث الأسعار (سطر واحد للدفعة) ───────────────
-def test_send_price_updates_writes_batch_row(monkeypatch, tmp_path):
+# ── تكامل make_helper: تدوين تحديث الأسعار (صف لكل منتج + السعر المُرسَل) ───
+def test_send_price_updates_writes_row_per_product(monkeypatch, tmp_path):
     db = _use_tmp_db(monkeypatch, tmp_path)
     monkeypatch.setattr(mh, "_post_to_webhook",
                         lambda url, payload: {"success": True, "status_code": 200, "message": "✅ ok"})
-    out = mh.send_price_updates([{"name": "عطر", "product_id": "5", "NO": "5", "price": 50}])
+    out = mh.send_price_updates([
+        {"name": "عطر", "product_id": "5", "NO": "5", "price": 50},
+        {"name": "عود", "product_id": "6", "NO": "6", "price": 70},
+    ])
     assert out["success"] is True
-    assert _rows(db, "webhook_type,success,http_status") == [("update", 1, 200)]
+    assert _rows(db, "webhook_type,sku,price,success,http_status") == [
+        ("update", "5", 50.0, 1, 200), ("update", "6", 70.0, 1, 200)]
+
+
+# ── الهجرة: قاعدة قديمة بلا عمودَي السعر تُرقَّى، وغياب السعر ⇒ NULL لا 0 ──
+def test_migration_adds_price_columns_and_null_default(tmp_path):
+    db = str(tmp_path / "old.db")
+    conn = sqlite3.connect(db)
+    conn.execute("""CREATE TABLE send_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp TEXT, batch_id TEXT, webhook_type TEXT,
+        sku TEXT, product_name TEXT, category TEXT, brand TEXT,
+        http_status INTEGER, success INTEGER DEFAULT 0, response_excerpt TEXT)""")
+    conn.commit(); conn.close()
+    sl.init_send_log(db)   # الهجرة تضيف price/comp_price للقاعدة القديمة
+    sl.log_send("update", sku="M1", price=50, comp_price=51, success=True, db_path=db)
+    sl.log_send("update", sku="M2", success=True, db_path=db)   # بلا سعر ⇒ NULL
+    rows = sqlite3.connect(db).execute(
+        "SELECT sku,price,comp_price FROM send_log ORDER BY id").fetchall()
+    assert rows == [("M1", 50.0, 51.0), ("M2", None, None)]

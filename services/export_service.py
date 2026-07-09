@@ -387,7 +387,9 @@ class ExportService:
     @staticmethod
     def _log_send_batch(wtype, products, http_status, success, excerpt):
         """يدوّن دفعة إرسال في send_log (آمن: أي خطأ يُبتلع — لا يمنع الإرسال أبداً).
-        الجديد (data): صف لكل منتج بمفاتيح سلة العربية؛ التحديث: صف ملخّص واحد للدفعة."""
+        صف لكل منتج في المسارين (العمود الفقري للتغذية الراجعة): الجديد (data)
+        بمفاتيح سلة العربية + سعر الإرسال؛ التحديث (products) بمفاتيحه الإنجليزية
+        (sku من NO/product_id + السعر المُرسَل فعلاً)."""
         try:
             from utils.send_log import log_send
             if wtype == "new":
@@ -396,10 +398,15 @@ class ExportService:
                              product_name=str(_it.get("أسم المنتج", "")),
                              category=str(_it.get("اسم التصنيف", "")),
                              brand=str(_it.get("الماركة", "")),
+                             price=_it.get("سعر المنتج"),
                              http_status=http_status, success=success, response_excerpt=excerpt)
             else:
-                log_send("update", product_name=f"دفعة تحديث ({len(products)} منتج)",
-                         http_status=http_status, success=success, response_excerpt=excerpt)
+                for _it in products:
+                    log_send("update",
+                             sku=str(_it.get("NO") or _it.get("product_id") or ""),
+                             product_name=str(_it.get("name", "")),
+                             price=_it.get("price"),
+                             http_status=http_status, success=success, response_excerpt=excerpt)
         except Exception:
             pass
 

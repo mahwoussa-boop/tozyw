@@ -26,29 +26,47 @@ def init_send_log(db_path=None) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT, batch_id TEXT, webhook_type TEXT,
             sku TEXT, product_name TEXT, category TEXT, brand TEXT,
-            http_status INTEGER, success INTEGER DEFAULT 0, response_excerpt TEXT
+            http_status INTEGER, success INTEGER DEFAULT 0, response_excerpt TEXT,
+            price REAL, comp_price REAL
         )""")
+        # هجرة idempotent للقاعدة القائمة (نمط أعمدة mahally_scraper): إضافة فقط.
+        for _col in ("price REAL", "comp_price REAL"):
+            try:
+                conn.execute(f"ALTER TABLE send_log ADD COLUMN {_col}")
+            except sqlite3.OperationalError:
+                pass  # العمود موجود مسبقاً
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sendlog_sku ON send_log(sku)")
         conn.commit(); conn.close()
     except Exception as e:
         logger.warning("تعذّر إنشاء جدول send_log: %s", e)
 
 
+def _fnum(v):
+    """float أو None — NULL في القاعدة يعني «غير معروف»، لا صفراً (لا سعر مجاني وهمي)."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def log_send(webhook_type, *, sku="", product_name="", category="", brand="",
              http_status=0, success=False, response_excerpt="", batch_id="",
-             db_path=None) -> None:
+             price=None, comp_price=None, db_path=None) -> None:
     """يدوّن محاولة إرسال واحدة. المقتطف ≤200 حرف وبلا رابط ويبهوك (أمان).
-    آمن: أي خطأ يُبتلع بتحذير فقط — لا يمنع الإرسال أبداً."""
+    ``price`` = السعر المُرسَل فعلاً و``comp_price`` = سعر المنافس المرجع —
+    اختياريان (غيابهما ⇒ NULL لا 0). آمن: أي خطأ يُبتلع بتحذير — لا يمنع الإرسال."""
     try:
         excerpt = re.sub(r"https?://\S*hook\S*", "", str(response_excerpt or "")).strip()[:200]
         conn = _db(db_path)
         conn.execute(
             "INSERT INTO send_log (timestamp, batch_id, webhook_type, sku,"
-            " product_name, category, brand, http_status, success, response_excerpt)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " product_name, category, brand, http_status, success, response_excerpt,"
+            " price, comp_price)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), str(batch_id),
              str(webhook_type), str(sku), str(product_name), str(category),
-             str(brand), int(http_status or 0), 1 if success else 0, excerpt))
+             str(brand), int(http_status or 0), 1 if success else 0, excerpt,
+             _fnum(price), _fnum(comp_price)))
         conn.commit(); conn.close()
     except Exception as e:
         logger.warning("تعذّر تدوين الإرسال في send_log: %s", e)

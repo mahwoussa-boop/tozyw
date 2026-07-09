@@ -692,13 +692,17 @@ def send_price_updates(products: List[Dict]) -> Dict:
                 len(valid_products), _no_count, len(valid_products))
     result = _post_to_webhook(WEBHOOK_UPDATE_PRICES, payload)
 
-    # ── تدوين الإرسال (سطر واحد للدفعة) — لا يمنع الإرسال إن فشل ──────────
+    # ── تدوين الإرسال (صف لكل منتج — العمود الفقري للتغذية الراجعة) ────────
     try:
         from utils.send_log import log_send
-        log_send("update", product_name=f"دفعة تحديث أسعار ({len(valid_products)} منتج)",
-                 http_status=result.get("status_code", 0),
-                 success=result.get("success", False),
-                 response_excerpt=result.get("message", ""))
+        for _vp in valid_products:
+            log_send("update",
+                     sku=str(_vp.get("NO") or _vp.get("product_id") or ""),
+                     product_name=str(_vp.get("name", "")),
+                     price=_vp.get("price"),
+                     http_status=result.get("status_code", 0),
+                     success=result.get("success", False),
+                     response_excerpt=result.get("message", ""))
     except Exception as _e:
         logger.warning("تعذّر تدوين إرسال الأسعار: %s", _e)
 
@@ -850,6 +854,8 @@ def send_new_products(products: List[Dict]) -> Dict:
             from utils.send_log import log_send
             log_send("new", sku=_sku, product_name=name, brand=_brand,
                      category=_category_name(p),
+                     price=price,
+                     comp_price=_safe_float(p.get("سعر_المنافس", 0)) or None,
                      http_status=result.get("status_code", 0),
                      success=result.get("success", False),
                      response_excerpt=f"[{result.get('state', '?')}] {result.get('message', '')}")
@@ -947,6 +953,18 @@ def send_missing_products(products: List[Dict]) -> Dict:
             sent += 1
         else:
             errors.append(name)
+
+        # ── تدوين الإرسال (السعر المُرسَل + سعر المنافس المرجع) — لا يمنع الإرسال ──
+        try:
+            from utils.send_log import log_send
+            log_send("new", sku=str(p.get("sku", p.get("رمز المنتج sku", ""))).strip(),
+                     product_name=name, brand=_brand, category=_category_name(p),
+                     price=price, comp_price=comp_price or None,
+                     http_status=result.get("status_code", 0),
+                     success=result.get("success", False),
+                     response_excerpt=result.get("message", ""))
+        except Exception as _e:
+            logger.warning("تعذّر تدوين إرسال مفقود «%s»: %s", name[:40], _e)
 
         if len(products) > 1:
             time.sleep(0.3)
