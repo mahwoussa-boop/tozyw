@@ -216,18 +216,8 @@ def _render_general(env: dict[str, str]) -> dict[str, str]:
 
     updates: dict[str, str] = {}
 
-    c1, c2 = st.columns(2)
+    c1, _c2 = st.columns(2)
     with c1:
-        access_code = st.text_input(
-            "APP_ACCESS_CODE",
-            value=env.get("APP_ACCESS_CODE", ""),
-            type="password",
-            help="كود الدخول للتطبيق (فارغ = بلا كود)",
-        )
-        if access_code:
-            updates["APP_ACCESS_CODE"] = access_code
-
-    with c2:
         db_path = st.text_input(
             "DB_PATH",
             value=env.get("DB_PATH", ""),
