@@ -34,3 +34,29 @@ def test_price_section_renders_with_priority_sort():
     at.run()
     # الغلاف المشترك يُدرج الفرز؛ يجب أن يُقلع القسم بلا استثناء (حراسة التعديل).
     assert not at.exception, list(at.exception)
+
+
+def test_price_section_shows_product_rating_badge(monkeypatch):
+    """وسم الملف التقييمي للمنتج يظهر تحت بطاقة القسم السعري (فارغ آمن)."""
+    import services.top_competitor_service as svc
+    from engines.mahally_scraper import MahallyScraper
+
+    comp_name = "عطر منافس مقيَّم في القسم 100مل"
+    key = MahallyScraper.normalize(comp_name)
+    monkeypatch.setattr(svc, "_PROC_LOADED", True, raising=False)
+    monkeypatch.setattr(svc, "_PROC_CACHE", {
+        key: {"total_rating_count": 250, "market_rating_avg": 4.6,
+              "competitor": "متجر_مقيَّم", "rating_count": 240},
+    }, raising=False)
+
+    row = _prod("منتجنا في القسم", 100, [50, 60])
+    row["منتج_المنافس"] = comp_name
+    s = AppState()
+    s.sections = {"price_raise": pd.DataFrame([row])}
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["_app_state_v2"] = s
+    at.session_state["nav_page"] = "🔴 سعر أعلى"
+    at.run()
+    assert not at.exception, list(at.exception)
+    captions = " ".join(c.value for c in at.caption)
+    assert "250 تقييم بالسوق" in captions

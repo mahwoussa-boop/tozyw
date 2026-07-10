@@ -380,12 +380,17 @@ def render(state: AppState, scraper: ScraperService) -> None:
     st.caption(view_page.caption)
 
     accent = _OOS if mode == "oos" else _NEW
+    from services.top_competitor_service import badge_for_name
     for _idx, row in view_page.items.iterrows():
         rowd = row.to_dict()
         st.markdown(
             build_missing_card_html(rowd, kind=mode, accent=accent),
             unsafe_allow_html=True,
         )
+        # وسم الملف التقييمي للمنتج (⭐ N تقييم بالسوق · الأقوى) — عرض فقط، فارغ آمن.
+        _rate = badge_for_name(str(rowd.get("منتج_المنافس") or ""))
+        if _rate:
+            st.caption(_rate)
         if mode == "new":
             # «جديد»: أزرار تجهيز وإرسال Make (لغير المملوك) + إخفاء — لكل بطاقة.
             # مفتاح فريد قطعاً (الفهرس + الاسم) يمنع تصادم مفاتيح Streamlit.

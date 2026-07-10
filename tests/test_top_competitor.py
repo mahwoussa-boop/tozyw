@@ -93,6 +93,30 @@ def test_rebuild_twice_swaps_schema_cleanly(tmp_path):
     assert rebuild_top_competitor(db) == 2   # لا خطأ «العمود موجود» ولا تكرار
 
 
+def test_badge_for_name(tmp_path, monkeypatch):
+    """badge_for_name يُطبّع الاسم ويبحث بالكاش؛ فارغ آمن للمجهول."""
+    import services.top_competitor_service as svc
+    from engines.mahally_scraper import MahallyScraper
+    name = "عطر تجريبي للاختبار 100مل"
+    key = MahallyScraper.normalize(name)
+    # نحقن كاش العملية مباشرة (بلا قاعدة)
+    monkeypatch.setattr(svc, "_PROC_LOADED", True, raising=False)
+    monkeypatch.setattr(svc, "_PROC_CACHE", {
+        key: {"total_rating_count": 200, "market_rating_avg": 4.5,
+              "competitor": "متجرX", "rating_count": 180},
+    }, raising=False)
+    assert "200 تقييم بالسوق" in svc.badge_for_name(name)
+    assert svc.badge_for_name("منتج مجهول تماماً") == ""
+    assert svc.badge_for_name("") == ""
+
+
+def test_badge_for_name_empty_cache_safe(monkeypatch):
+    import services.top_competitor_service as svc
+    monkeypatch.setattr(svc, "_PROC_LOADED", True, raising=False)
+    monkeypatch.setattr(svc, "_PROC_CACHE", {}, raising=False)
+    assert svc.badge_for_name("أي اسم") == ""
+
+
 def test_badge_text():
     # يقود بإشارة المنتج السوقية ثم الأقوى
     assert top_competitor_badge({

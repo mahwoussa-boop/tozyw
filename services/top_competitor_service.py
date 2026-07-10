@@ -144,6 +144,44 @@ def top_competitor_map(
     return out
 
 
+# ── كاش عملية + وسم بالاسم (لإعادة الاستخدام عبر كل صفحات البطاقات) ──────
+_PROC_CACHE: dict = {}
+_PROC_LOADED = False
+
+
+def cached_map(force: bool = False) -> dict:
+    """خريطة أكبر منافس مُخبّأة على مستوى العملية (تُحمّل مرّة، ~106م.ث للكل).
+
+    آمنة تماماً: أي خطأ/غياب جدول ⇒ ``{}`` فلا تكسر أي صفحة.
+    """
+    global _PROC_LOADED
+    if _PROC_LOADED and not force:
+        return _PROC_CACHE
+    try:
+        _PROC_CACHE.clear()
+        _PROC_CACHE.update(top_competitor_map())
+        _PROC_LOADED = True
+    except Exception:
+        return {}
+    return _PROC_CACHE
+
+
+def badge_for_name(name: str) -> str:
+    """وسم الملف التقييمي لمنتج بالاسم (يُطبَّع ويُبحَث في الكاش). فارغ آمن.
+
+    يُستخدم في بطاقات المفقودات/الأقسام السعرية/جديد المنافسين — مفتاح موحّد =
+    اسم منتج المنافس المطبَّع (يطابق ``competitor_products_store.norm_name``).
+    """
+    m = cached_map()
+    if not m:
+        return ""
+    try:
+        from engines.mahally_scraper import MahallyScraper
+        return top_competitor_badge(m.get(MahallyScraper.normalize(str(name or ""))))
+    except Exception:
+        return ""
+
+
 def top_competitor_badge(info: Optional[dict]) -> str:
     """نص وسم الملف التقييمي للمنتج (عرض فقط). فارغ آمن عند غياب البيانات.
 
