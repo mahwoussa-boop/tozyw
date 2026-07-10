@@ -30,6 +30,17 @@ BATCH_SIZE = 20           # حجم الدفعة المُرسلة لـ AI
 MAX_PER_SECTION = 200     # حد أقصى لكل قسم في الجولة الواحدة
 CONFIDENCE_THRESHOLD = 0.85
 
+# بادئة النص البديل الذي يكتبه محرّك المطابقة في «منتج_المنافس» حين لا يجد أي
+# مرشّح لمنتجنا (engines/engine.py:2300: «❌ لم يتجاوز فلاتر المطابقة / لا يوجد»).
+# هذا ليس اسم منتج منافس بل علامة «منتجنا بلا مطابقة» — يُمنع نقله إلى «مفقود».
+_PLACEHOLDER_PREFIX = "❌"
+
+
+def _is_placeholder_name(comp_name: str) -> bool:
+    """هل «منتج_المنافس» نص بديل (لا اسم منافس حقيقي)؟ فارغ أو يبدأ بـ❌."""
+    s = (comp_name or "").strip()
+    return not s or s.startswith(_PLACEHOLDER_PREFIX)
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  هياكل البيانات
@@ -237,6 +248,10 @@ class AIRedistributor:
                     all_moved_indices.extend(valid_idx)
 
                     if new_sec == "missing":
+                        # ختم مستوى الثقة «review» (محتمل) صراحةً: صفوف الأقسام
+                        # الأخرى بلا عمود «مستوى_الثقة» فتظهر «مشكوك» بلا هذا الختم.
+                        # إعادة التوزيع لا تُنتج «مؤكداً» — أعلى قيمة صادقة «محتمل».
+                        moved_rows["مستوى_الثقة"] = "review"
                         # إضافة لـ missing_df
                         if missing_df is not None and not missing_df.empty:
                             missing_df = pd.concat(
@@ -429,7 +444,7 @@ class AIRedistributor:
                         row_index=original_idx,
                     ))
                     plan.excluded_salvaged += 1
-                elif 0 <= ratio <= 15 and comp_name:
+                elif 0 <= ratio <= 15 and comp_name and not _is_placeholder_name(comp_name):
                     plan.moves.append(ProductMove(
                         product_name=comp_name or name, product_id=pid,
                         old_section="excluded", new_section="missing",
@@ -438,7 +453,7 @@ class AIRedistributor:
                         row_index=original_idx,
                     ))
                     plan.excluded_to_missing += 1
-                elif ratio < 0 and not our_name and comp_name:
+                elif ratio < 0 and not our_name and comp_name and not _is_placeholder_name(comp_name):
                     plan.moves.append(ProductMove(
                         product_name=comp_name, product_id=pid,
                         old_section="excluded", new_section="missing",
