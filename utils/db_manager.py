@@ -334,6 +334,15 @@ def ensure_indexes() -> None:
 
 
 # ─── Single Source of Truth API ────────────────────────────────────────────
+# ⚰️ RETIRED-KEEP (2026-07-10 — بقرار المالك: وسمٌ قابل للتراجع، لا حذف):
+# آلة حالة المنتج هذه نائمة بأكملها — جدولا `product_state` و`product_transitions`
+# صفر صفوف فعلياً (قراءة ro مؤكَّدة)، والدوال السبع في هذه الكتلة (upsert_product_state،
+# get_product_state، list_products_by_status، undo_last_transition، get_transitions،
+# stale_products، state_health_counts) بلا أي مستدعٍ في المستودع كله — حتى في
+# الاختبارات (تحقُّق grep شامل 2026-07-10).
+# البدائل الحيّة العاملة: دفتر القرارات events (services/decision_journal ← log_event)
+# للتدقيق، وسلة المهملات/hidden_products في اللقطة لمسار التراجع.
+# لا تستدعِ هذه الكتلة لعمل جديد قبل قرار معماري. التراجع عن التقاعد = حذف هذا التعليق فقط.
 def upsert_product_state(product_key, name="", store="", url="",
                          status="NEW", confidence=0.0, duplicate_of=None,
                          decided_by="auto", payload=None, reason=""):
