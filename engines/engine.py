@@ -3795,6 +3795,12 @@ def _our_sku_set(our_df: pd.DataFrame) -> set:
     return out
 
 
+# ⚰️ RETIRED-KEEP (2026-07-10 — بقرار المالك: وسمٌ قابل للتراجع، لا حذف):
+# `smart_missing_barrier` حاجز مفقودات قديم — صفر مستدعين في المستودع كله حتى
+# الاختبارات (تحقُّق grep 2026-07-10؛ الذكر الآخر الوحيد docstring في ownership_matcher).
+# قِيس ضارّاً: يستبعد 1,334 صفاً ~91% منها مطابقات خاطئة، فحُسم إبقاؤه غير موصول عمداً.
+# البديل الحيّ: services/ownership_matcher. لا يُستدعى لعمل جديد ولا يُحذف (منطق مطابقة —
+# الحذر الأقصى). التراجع = حذف هذا التعليق فقط. لم يُمسّ جسم الدالّة.
 def smart_missing_barrier(missing_df: pd.DataFrame, our_df: pd.DataFrame, threshold: int = 92) -> pd.DataFrame:
     """
     محرك الحاجز الذكي: الفلتر النهائي قبل دخول المنتجات لقسم المفقودات.

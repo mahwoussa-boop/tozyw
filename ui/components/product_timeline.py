@@ -1,4 +1,8 @@
 """ui/components/product_timeline.py — خط زمني بصري لحياة المنتج."""
+# 🟡 RESERVED-KEEP (2026-07-10 — بقرار المالك: توثيق قابل للتراجع، لا حذف):
+# مكوّن واجهة جديد قيد التنفيذ — صفر مستوردين في المستودع (اسم product_timeline في
+# api/main.py:180 وtest_api.py:106 دالّة/اختبار مسار API مختلف تماماً، لا استيراد لهذا
+# المكوّن). محجوز لدمج «الخط الزمني» مستقبلاً. لا يُحذف. التراجع = حذف هذا التعليق.
 import streamlit as st
 from datetime import datetime
 from typing import Optional
