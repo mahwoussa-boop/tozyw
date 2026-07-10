@@ -35,3 +35,17 @@ def _shadow_db_isolated(monkeypatch, tmp_path):
                             lambda: str(tmp_path / "shadow_isolated.db"))
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def _snapshot_isolated(monkeypatch, tmp_path):
+    """يعزل لقطة الجلسة عن ``data/ui_session.json`` الحقيقية في كل الاختبارات.
+
+    حرجٌ: أي اختبار AppTest يضغط زرّاً يستدعي ``persist_results`` (مثل لوحة «قد
+    تملكه باسم آخر») كان يكتب بيانات الاختبار فوق **نتائج تحليل المالك الحيّة**
+    (عطل أُصلح 2026-07-10). هذا العزل يعيد توجيه الكتابة إلى مجلد مؤقت لكل اختبار."""
+    try:
+        import ui.state_manager as _sm
+        monkeypatch.setattr(_sm, "_SNAPSHOT_PATH", tmp_path / "ui_session.json")
+    except Exception:
+        pass
