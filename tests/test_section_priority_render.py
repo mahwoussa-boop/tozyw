@@ -58,6 +58,8 @@ def test_price_section_shows_product_rating_badge(monkeypatch):
     monkeypatch.setattr(sp, "_PROC_CACHE", {
         "متجر_مقيَّم": {"rating_avg": 4.9, "rating_count": 5000, "trust_score": 5.0},
     }, raising=False)
+    monkeypatch.setattr(sp, "_RISING_LOADED", True, raising=False)
+    monkeypatch.setattr(sp, "_RISING_CACHE", set(), raising=False)
     s = AppState()
     s.sections = {"price_raise": pd.DataFrame([row])}
     at = AppTest.from_file("app.py", default_timeout=120)

@@ -146,9 +146,43 @@ def store_rating_badge(info: Optional[dict]) -> str:
     return f"🏪 تقييم المتجر ★{avg:.1f} ({count:,} تقييم)"
 
 
+# عتبة «المتجر الصاعد»: أضاف ≥ هذا العدد من المنتجات الجديدة خلال النافذة.
+# تحقّق حيّ 2026-07-10: العتبة 50/7أيام تفصل 9 متاجر صاعدة عن البقية بوضوح.
+RISING_MIN_NEW = 50
+RISING_WINDOW_DAYS = 7
+
+
+def rising_store_names(
+    days: int = RISING_WINDOW_DAYS, min_new: int = RISING_MIN_NEW,
+    db_path: Optional[str] = None,
+) -> set:
+    """أسماء المتاجر «الصاعدة»: أضافت ≥``min_new`` منتجاً خلال ``days`` (من scrape_runs).
+
+    آمنة تماماً: أي خطأ/غياب جدول ⇒ ``set()`` فارغة (لا رمز صعود).
+    """
+    from utils.data_paths import get_data_db_path
+    db_path = db_path or get_data_db_path("pricing_v18.db")
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT competitor, SUM(new_count) FROM scrape_runs "
+                "WHERE run_at >= datetime('now', ?) GROUP BY competitor "
+                "HAVING SUM(new_count) >= ?",
+                (f"-{int(days)} days", int(min_new)),
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return set()
+    return {str(r[0]) for r in rows if r[0]}
+
+
 # ── كاش عملية + وسم بالاسم (لإعادة الاستخدام عبر كل صفحات البطاقات) ──────
 _PROC_CACHE: dict = {}
 _PROC_LOADED = False
+_RISING_CACHE: set = set()
+_RISING_LOADED = False
 
 
 def cached_profiles(force: bool = False) -> dict:
@@ -165,8 +199,21 @@ def cached_profiles(force: bool = False) -> dict:
     return _PROC_CACHE
 
 
+def cached_rising(force: bool = False) -> set:
+    """أسماء المتاجر الصاعدة مُخبّأة على مستوى العملية. ``set()`` آمن."""
+    global _RISING_LOADED, _RISING_CACHE
+    if _RISING_LOADED and not force:
+        return _RISING_CACHE
+    try:
+        _RISING_CACHE = rising_store_names()
+        _RISING_LOADED = True
+    except Exception:
+        return set()
+    return _RISING_CACHE
+
+
 def store_badge_for_name(store_name: str) -> str:
-    """وسم تقييم متجر بالاسم (مطابقة دقيقة مع إعداد المنافسين). فارغ آمن.
+    """وسم المتجر بالاسم: رمز «📈 صاعد» (إن نما) + تقييم المتجر (إن قُيّم). فارغ آمن.
 
     اسم المتجر على البطاقة (``المنافس``) يطابق مفتاح ``competitor_stores`` بدقّة
     (تحقّق حيّ 2026-07-10: 30/30). اسم غير مطابق (مثل «N متجر») ⇒ فارغ.
@@ -174,5 +221,13 @@ def store_badge_for_name(store_name: str) -> str:
     name = str(store_name or "").strip()
     if not name:
         return ""
-    m = cached_profiles()
-    return store_rating_badge(m.get(name)) if m else ""
+    parts: list[str] = []
+    try:
+        if name in cached_rising():
+            parts.append("📈 صاعد")
+    except Exception:
+        pass
+    rate = store_rating_badge(cached_profiles().get(name))
+    if rate:
+        parts.append(rate)
+    return " · ".join(parts)
