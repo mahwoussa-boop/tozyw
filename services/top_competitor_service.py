@@ -199,3 +199,45 @@ def top_competitor_badge(info: Optional[dict]) -> str:
     top_rc = int(info.get("rating_count", 0) or 0)
     strongest = f" · الأقوى: {comp} ({top_rc:,})" if comp and top_rc > 0 else ""
     return f"⭐ {total:,} تقييم بالسوق{star}{strongest}"
+
+
+def rating_stars_html(info: Optional[dict]) -> str:
+    """وسم HTML بارز للملف التقييمي (عرض فقط؛ نفس حارس ``top_competitor_badge``).
+
+    يرسم 5 نجوم ذهبية مملوءة حتى تقريب المتوسط، مع الإجمالي وأقوى بائع. فارغ آمن.
+    """
+    if not info:
+        return ""
+    total = int(info.get("total_rating_count", 0) or 0)
+    if total <= 0:
+        return ""
+    avg = float(info.get("market_rating_avg", 0.0) or 0.0)
+    full = max(0, min(5, int(round(avg))))
+    stars = "★" * full + "☆" * (5 - full)
+    avg_txt = (f'<span style="color:#d4af37;font-weight:700">{avg:.1f}</span>'
+               if avg > 0 else "")
+    comp = str(info.get("competitor", "") or "").strip()
+    top_rc = int(info.get("rating_count", 0) or 0)
+    strongest = (f'<span style="opacity:.7">· الأقوى: {comp} ({top_rc:,})</span>'
+                 if comp and top_rc > 0 else "")
+    return (
+        '<div dir="rtl" style="display:inline-flex;align-items:center;gap:8px;'
+        'padding:5px 12px;border-radius:12px;background:rgba(212,175,55,.12);'
+        'border:1px solid rgba(212,175,55,.35);font-size:.95rem;line-height:1.4">'
+        f'<span style="color:#d4af37;letter-spacing:2px;font-size:1.05rem">{stars}</span>'
+        f'{avg_txt}'
+        f'<span style="opacity:.9">· {total:,} تقييم بالسوق</span>'
+        f'{strongest}</div>'
+    )
+
+
+def badge_html_for_name(name: str) -> str:
+    """نسخة HTML بارزة من ``badge_for_name`` (نفس البحث المطبَّع). فارغ آمن."""
+    m = cached_map()
+    if not m:
+        return ""
+    try:
+        from engines.mahally_scraper import MahallyScraper
+        return rating_stars_html(m.get(MahallyScraper.normalize(str(name or ""))))
+    except Exception:
+        return ""

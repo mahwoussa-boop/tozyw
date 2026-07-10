@@ -67,6 +67,8 @@ def test_price_section_shows_product_rating_badge(monkeypatch):
     at.session_state["nav_page"] = "🔴 سعر أعلى"
     at.run()
     assert not at.exception, list(at.exception)
+    # وسم المنتج صار HTML بارزاً بالنجوم (st.markdown) بدل st.caption الصغير
+    markdowns = " ".join(m.value for m in at.markdown)
+    assert "250 تقييم بالسوق" in markdowns          # تقييم المنتج (بارز بالنجوم)
     captions = " ".join(c.value for c in at.caption)
-    assert "250 تقييم بالسوق" in captions          # تقييم المنتج
     assert "تقييم المتجر ★4.9" in captions          # تقييم المتجر تحت اسم المتجر
