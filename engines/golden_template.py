@@ -430,7 +430,13 @@ def build_golden_description(product: Dict) -> str:
     year = _first(product, ("year", "سنة_الإصدار", "release_year", "سنة_الاصدار"), "")
 
     brand = _extract_brand(product_name, brand_col)
-    gender = _extract_gender(product_name)
+    # الجنس من أقوى إشارة: التصنيف (وسم Algolia، 95.6% تغطية) ← الحقل الصريح ←
+    # الاسم. المجهول يبقى "" فيُسقَط سطر الجنس بدل تلفيق «للجنسين» (إصلاح الجلسة 18).
+    from utils.gender_resolver import resolve_gender
+    gender = resolve_gender(
+        name=product_name, category=_category,
+        explicit=_first(product, ("الجنس", "gender", "gender_hint"), ""),
+    )
     conc = _extract_concentration(product_name)
     size = _extract_size(product_name)
 
@@ -449,10 +455,15 @@ def build_golden_description(product: Dict) -> str:
         opening = "عطر فاخر يجسد الأناقة والتميز، مصمم لمن يبحث عن تجربة عطرية استثنائية تليق بذوقه الرفيع."
 
     # ═══ 3: PRODUCT DETAILS ═══
+    # سطر الجنس يُطبع فقط عند إشارة حقيقية — مجهول الجنس ("") يُسقَط بلا تلفيق.
+    _gender_line = (
+        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الجنس:</strong> {gender}</p>'
+        if gender else ""
+    )
     details_block = (
         '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:0 0 4px;">'
         f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الماركة:</strong> {brand}</p>'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الجنس:</strong> {gender}</p>'
+        f'{_gender_line}'
         f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>التركيز:</strong> {conc}</p>'
         f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الحجم:</strong> {size}</p>'
         f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>المناسبة المثالية:</strong> {occasion}</p>'
