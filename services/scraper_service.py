@@ -496,6 +496,17 @@ class ScraperService:
                     )
                 except Exception as exc:
                     logger.warning("إعادة بناء كاش أكبر منافس فشلت (تجاهل): %s", exc)
+                # ── تقييم المتاجر (🏪) — استعلام خفيف لكل متجر، نهاية الجولة، تجاهل الخطأ ──
+                try:
+                    from services.store_profile_service import refresh_store_profiles
+                    _t0 = time.time()
+                    _ns = refresh_store_profiles(self.list_competitors())
+                    logger.info(
+                        "🏪 تقييم المتاجر (نهاية الجولة): %d متجراً في %.0fs",
+                        _ns, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("تحديث تقييم المتاجر فشل (تجاهل): %s", exc)
             # ── تحديث حرارة المنافسين لجولة الكشط القادمة (لا يمسّ النتائج) ──
             try:
                 from services.volatility_service import rebuild_competitor_heat

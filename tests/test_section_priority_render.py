@@ -51,6 +51,13 @@ def test_price_section_shows_product_rating_badge(monkeypatch):
 
     row = _prod("منتجنا في القسم", 100, [50, 60])
     row["منتج_المنافس"] = comp_name
+    row["المنافس"] = "متجر_مقيَّم"
+    # تقييم المتجر (وحدة معزولة) — نحقن كاشه أيضاً
+    import services.store_profile_service as sp
+    monkeypatch.setattr(sp, "_PROC_LOADED", True, raising=False)
+    monkeypatch.setattr(sp, "_PROC_CACHE", {
+        "متجر_مقيَّم": {"rating_avg": 4.9, "rating_count": 5000, "trust_score": 5.0},
+    }, raising=False)
     s = AppState()
     s.sections = {"price_raise": pd.DataFrame([row])}
     at = AppTest.from_file("app.py", default_timeout=120)
@@ -59,4 +66,5 @@ def test_price_section_shows_product_rating_badge(monkeypatch):
     at.run()
     assert not at.exception, list(at.exception)
     captions = " ".join(c.value for c in at.caption)
-    assert "250 تقييم بالسوق" in captions
+    assert "250 تقييم بالسوق" in captions          # تقييم المنتج
+    assert "تقييم المتجر ★4.9" in captions          # تقييم المتجر تحت اسم المتجر

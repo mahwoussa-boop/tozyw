@@ -167,13 +167,18 @@ def _render_view(st: Any, view_items: pd.DataFrame, state: AppState,
     accent = section_accent(section.value)
     show_price_action = section in _PRICE_ACTION_SECTIONS
     from services.top_competitor_service import badge_for_name
+    from services.store_profile_service import store_badge_for_name
     for _, row in view_items.iterrows():
         render_row_arena(row, accent=accent)
-        # وسم الملف التقييمي للمنتج (⭐ N تقييم بالسوق · الأقوى) — عرض فقط، فارغ آمن.
+        # وسما التقييم (⭐ المنتج بالسوق · 🏪 المتجر) — عرض فقط، فارغ آمن.
         _rate = badge_for_name(str(row.get("منتج_المنافس") or "")) if hasattr(row, "get") else ""
-        if _rate:
+        _store = store_badge_for_name(str(row.get("المنافس") or "")) if hasattr(row, "get") else ""
+        if _rate or _store:
             import streamlit as st
-            st.caption(_rate)
+            if _rate:
+                st.caption(_rate)
+            if _store:
+                st.caption(_store)
         if show_price_action:
             render_price_action(row, state, section.value, key_prefix=section.value)
         st.write("")  # فاصل رفيع منظّم بين البطاقات

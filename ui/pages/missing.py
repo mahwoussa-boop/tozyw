@@ -610,6 +610,15 @@ def _render_interactive_card(
         _strong = _top_competitor_badge_for(row)
         if _strong:
             st.caption(_strong)
+        # وسم تقييم المتجر (🏪 تحت اسم المتجر) — عرض فقط، فارغ آمن.
+        try:
+            from services.store_profile_service import store_badge_for_name
+            _store = store_badge_for_name(
+                str(row.get("المنافس", "")) if hasattr(row, "get") else "")
+            if _store:
+                st.caption(_store)
+        except Exception:
+            pass
 
     # ── صف 2: أدوات التحكم أسفل البطاقة (تخطيط محسّن) ──
     comp_price = 0.0
