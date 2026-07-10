@@ -481,6 +481,14 @@ def log_event(page, event_type, details="", product_name="", action=""):
 
 
 # ─── قرارات ────────────────────────────────
+# ⚰️ RETIRED-KEEP (2026-07-10 — بقرار المالك: وسمٌ قابل للتراجع، لا حذف):
+# جدول `decisions` سجلٌّ قديم نائم — 0 صفوف فعلياً، ولا مستدعي حيّاً في المستودع
+# لأيٍّ من log_decision/get_decisions أدناه (تحقُّق grep شامل 2026-07-10).
+# البديلان الحيّان اللذان حلّا محلّه:
+#   1) دفتر القرارات: services/decision_journal.record_decision → log_event (جدول events).
+#   2) قرارات الذكاء: infrastructure/ai_decisions_repo.AIDecisionsRepo.log_decision
+#      (دالّة مختلفة بنفس الاسم تكتب في جدول آخر — لا تخلط بينهما).
+# لا تستدعِ الدالّتين أدناه لقرارات جديدة. التراجع عن التقاعد = حذف هذا التعليق فقط.
 def log_decision(product_name, old_status, new_status, reason="",
                  our_price=0, comp_price=0, diff=0, competitor=""):
     try:
