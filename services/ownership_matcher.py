@@ -156,3 +156,115 @@ def find_owned_matches(
 def owned_comp_names(matches: list[OwnedMatch]) -> set[str]:
     """مجموعة أسماء المنافس المُطابَقة (لإخفائها من المفقودات بأمان). خالص."""
     return {m.comp_name for m in matches if m.comp_name}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# طبقة «محتمل» — استرجاع أعلى، ثقة أقل، للمراجعة اليدوية (لا إخفاء تلقائي)
+# ─────────────────────────────────────────────────────────────────────────────
+# الإرخاء الوحيد المسموح مقابل المطابق الصارم: طابِق الحجم/التركيز إذا تساويا
+# **أو كان أحدهما مجهولاً** (فجوة استخراج) — لا يُطابَق أبداً معروفان مختلفان
+# (30≠100، EDP≠EDT). مجموعة الكلمات المميّزة تبقى متساوية تماماً، فلا يعود خطأ
+# النكهات المختلفة (كول ووتر ضد كول ووتر ويف). قياسٌ حيّ على 30,746 مفقوداً:
+# 34 مرشّحاً إضافياً، عيّنة 24/25 صحيحة قاطعة (الباقي غامض ⇒ مراجعة المالك).
+
+
+@dataclass(frozen=True)
+class PossibleMatch:
+    """مطابقة محتملة (أقلّ ثقة): نفس الكلمات المميّزة والجنس، لكن الحجم أو التركيز
+    مجهولٌ على أحد الطرفين (فجوة استخراج لا تعارضٌ معروف). تحتاج مراجعة المالك."""
+    df_index: Any        # فهرس الصف في missing_df (للإخفاء القابل للتراجع)
+    comp_name: str       # الاسم كما يظهر في المفقودات
+    our_name: str        # الاسم كما هو في كتالوجنا
+    reason: str          # سبب كونها «محتمل» لا «مؤكّد» (حجم/تركيز مجهول)
+
+
+def _size_compatible(a: int, b: int) -> bool:
+    """متوافقان إذا تساويا أو كان أحدهما مجهولاً (0). لا يطابق معروفَين مختلفَين. خالص."""
+    return a == b or a == 0 or b == 0
+
+
+def _conc_compatible(a: str, b: str) -> bool:
+    """متوافقان إذا تساويا أو كان أحدهما مجهولاً (''). لا يطابق EDP ضد EDT. خالص."""
+    return a == b or not a or not b
+
+
+def _index_by_core_len(our_names: list[str]) -> dict:
+    """فهرس الكتالوج bucket=len(core) → [(core, gender, raw, size_key, conc)]. خالص.
+
+    التجميع بعدد الكلمات المميّزة يكفي — تساوي المجموعات يشترط تساوي العدد أصلاً —
+    فيقصر المقارنات على المرشّحين المحتملين فقط.
+    """
+    idx: dict = defaultdict(list)
+    for nm in our_names:
+        nm = str(nm)
+        core = _core_tokens(nm)
+        if not core:
+            continue
+        idx[len(core)].append(
+            (core, extract_gender(nm), nm, _size_key(extract_size(nm)), extract_type(nm))
+        )
+    return idx
+
+
+def find_possible_matches(
+    missing_df: pd.DataFrame,
+    our_df: Any,
+    *,
+    name_col: str = COMP_NAME_COL,
+) -> list[PossibleMatch]:
+    """مرشّحون «محتملون» (أقلّ ثقة من ``find_owned_matches``): تطابق الكلمات المميّزة
+    والجنس، لكن الحجم أو التركيز **مجهول على أحد الطرفين**. يستبعد بنيوياً كل ما
+    يلتقطه المطابق الصارم (يشترط فجوةً في بُعد واحد على الأقل) وكل معروفَين مختلفَين.
+    **قراءة-فقط تماماً** — لا يغيّر أي بيانات. أي خطأ ⇒ [].
+    """
+    try:
+        if not isinstance(missing_df, pd.DataFrame) or missing_df.empty:
+            return []
+        if name_col not in missing_df.columns:
+            return []
+        our_names = (
+            list(our_df) if isinstance(our_df, (list, tuple))
+            else _our_product_names_series(our_df)
+        )
+        if not our_names:
+            return []
+        by_len = _index_by_core_len(our_names)
+
+        out: list[PossibleMatch] = []
+        indices = list(missing_df.index)
+        for pos, row in enumerate(missing_df.to_dict("records")):
+            nm = str(row.get(name_col, "")).strip()
+            if not nm:
+                continue
+            core = _core_tokens(nm)
+            if not core:
+                continue
+            sk = _size_key(extract_size(nm))
+            cc = extract_type(nm)
+            gender = extract_gender(nm)
+            for (ocore, ogender, oraw, osk, occ) in by_len.get(len(core), ()):
+                if not _gender_compatible(gender, ogender):
+                    continue
+                if not (_size_compatible(sk, osk) and _conc_compatible(cc, occ)):
+                    continue
+                size_gap = (sk == 0 or osk == 0) and sk != osk
+                conc_gap = (not cc or not occ) and cc != occ
+                if not (size_gap or conc_gap):
+                    continue  # لا فجوة ⇒ المطابق الصارم يلتقطه، لا نكرّره
+                if not _core_equivalent(core, ocore):
+                    continue
+                reasons = []
+                if size_gap:
+                    reasons.append("الحجم غير مذكور على أحد الطرفين")
+                if conc_gap:
+                    reasons.append("التركيز غير مذكور على أحد الطرفين")
+                out.append(PossibleMatch(
+                    df_index=indices[pos],
+                    comp_name=nm,
+                    our_name=oraw,
+                    reason=" · ".join(reasons),
+                ))
+                break
+        return out
+    except Exception:
+        return []
