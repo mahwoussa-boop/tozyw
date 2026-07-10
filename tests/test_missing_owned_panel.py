@@ -124,19 +124,20 @@ def test_newest_sort_and_new_badge_render():
     assert "🆕" in captions, "شارة 🆕 يجب أن تظهر للمنتج المرصود حديثاً"
 
 
-# ── وسم «⭐ الأقوى» داخل العملية (الطلب 3 م1) ─────────────────────────
+# ── وسم الملف التقييمي للمنتج «⭐» داخل العملية (الطلب 3 م1) ───────────
 def test_top_competitor_badge_render(tmp_path, monkeypatch):
-    """الصفحة تعرض وسم «⭐ الأقوى» لمنتج مفقود له أكبر منافس تقييماً."""
+    """الصفحة تعرض الملف التقييمي السوقي للمنتج + أقوى بائع تحت البطاقة."""
     from engines.mahally_scraper import MahallyScraper
     import ui.pages.missing as mp
 
     comp_name = "عطر مفقود له منافس قوي 100مل"
     key = MahallyScraper.normalize(comp_name)
-    # نحقن كاش «أكبر منافس» مباشرة (نتفادى القاعدة الحيّة تماماً)
+    # نحقن كاش الملف التقييمي مباشرة (نتفادى القاعدة الحيّة تماماً)
     monkeypatch.setattr(mp, "_topcomp_loaded", True, raising=False)
     monkeypatch.setattr(
         mp, "_topcomp_cache",
-        {key: {"competitor": "متجر_قوي", "rating_count": 321, "rating_avg": 4.6}},
+        {key: {"competitor": "متجر_قوي", "rating_count": 321, "rating_avg": 4.6,
+               "total_rating_count": 500, "market_rating_avg": 4.5, "store_count": 3}},
         raising=False,
     )
 
@@ -158,5 +159,5 @@ def test_top_competitor_badge_render(tmp_path, monkeypatch):
     assert not at.exception, list(at.exception)
 
     captions = " ".join(c.value for c in at.caption)
-    assert "⭐ الأقوى: متجر_قوي" in captions
-    assert "321 تقييم" in captions
+    assert "500 تقييم بالسوق" in captions       # إشارة المنتج السوقية أولاً
+    assert "الأقوى: متجر_قوي (321)" in captions  # ثم أقوى بائع
