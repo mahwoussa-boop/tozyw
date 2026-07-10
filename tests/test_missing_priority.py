@@ -73,3 +73,55 @@ def test_badge_text():
     assert _presence_badge(1) == ""   # حضور 1 = خطّ الأساس، لا شارة
     assert _presence_badge(0) == ""
     assert _presence_badge(None) == ""
+
+
+# ── فرز «الأحدث رصداً» + شارة 🆕 (الطلب 2) ─────────────────────────────
+from datetime import datetime, timedelta
+
+from ui.pages.missing import _days_since_seen, _new_badge, sort_newest
+
+_FS = "تاريخ_أول_رصد"
+
+
+def _dt(days_ago):
+    return (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def test_sort_newest_descending():
+    df = _df([
+        {_CONF: "green", "منتج_المنافس": "قديم", _FS: _dt(40)},
+        {_CONF: "green", "منتج_المنافس": "اليوم", _FS: _dt(0)},
+        {_CONF: "green", "منتج_المنافس": "اسبوع", _FS: _dt(5)},
+    ])
+    out = sort_newest(df)
+    assert list(out["منتج_المنافس"]) == ["اليوم", "اسبوع", "قديم"]
+
+
+def test_sort_newest_empty_date_last():
+    df = _df([
+        {_CONF: "green", "منتج_المنافس": "بلا تاريخ", _FS: ""},
+        {_CONF: "green", "منتج_المنافس": "حديث", _FS: _dt(1)},
+    ])
+    out = sort_newest(df)
+    assert list(out["منتج_المنافس"]) == ["حديث", "بلا تاريخ"]  # الفارغ للأسفل
+
+
+def test_sort_newest_missing_column_falls_back():
+    df = _df([{_CONF: "green", "منتج_المنافس": "x", "عدد_المنافسين": 1}])
+    out = sort_newest(df)  # لا عمود تاريخ ⇒ smart_sort بلا كسر
+    assert len(out) == 1
+
+
+def test_new_badge_window():
+    assert _new_badge(pd.Series({_FS: _dt(0)})) == "🆕 جديد اليوم"
+    assert _new_badge(pd.Series({_FS: _dt(3)})) == "🆕 جديد — رُصد قبل 3 يوم"
+    assert _new_badge(pd.Series({_FS: _dt(7)})).startswith("🆕")   # الحدّ ضمن النافذة
+    assert _new_badge(pd.Series({_FS: _dt(8)})) == ""             # خارج النافذة
+    assert _new_badge(pd.Series({_FS: ""})) == ""                 # فارغ آمن
+
+
+def test_days_since_seen_parsing():
+    assert _days_since_seen(_dt(5)) == 5
+    assert _days_since_seen("") is None
+    assert _days_since_seen("نص غير صالح") is None
+    assert _days_since_seen("2026-07-01") is not None  # تاريخ فقط بلا وقت

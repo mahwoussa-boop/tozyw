@@ -224,6 +224,8 @@ class MissingService:
             "هو_تستر": item_type(name, self._ck) == "tester",
             "نوع_السلعة": item_type(name, self._ck),
             "عدد_المنافسين": int(cand.get("competitor_count", 1) or 1),
+            # أقدم رصد للمنتج عبر المنافسين (لترتيب «الأحدث» وشارة 🆕). فارغ آمن.
+            "تاريخ_أول_رصد": str(cand.get("first_seen_at", "") or ""),
         }
         # قواعد إعادة التصنيف (R1/R2/R3) — ترقية مقترحة فقط، لا حذف ولا مساس بـgreen.
         from services.reclassify_missing import propose

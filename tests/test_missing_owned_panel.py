@@ -91,3 +91,34 @@ def test_possible_panel_scan_and_hide():
     s = at.session_state["_app_state_v2"]
     assert s.is_hidden(_POSSIBLE), "المطابق المحتمل يُخفى بعد «أملكه»"
     assert not s.is_hidden(_GENUINE), "المفقود الفعلي يبقى"
+
+
+# ── فرز «الأحدث رصداً» + شارة 🆕 داخل العملية (الطلب 2) ────────────────
+def test_newest_sort_and_new_badge_render():
+    """الصفحة تُقلع مع خيار «الأحدث رصداً» وتعرض شارة 🆕 لمنتج رُصد اليوم."""
+    from datetime import datetime, timedelta
+    today = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    old = (datetime.now() - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
+
+    s = AppState()
+    s.sections = {"price_raise": pd.DataFrame(
+        {"المنتج": ["منتج"], "السعر": [100.0], "سعر_المنافس": [80.0]})}
+    s.missing_df = pd.DataFrame({
+        COL_COMP_NAME: ["عطر قديم لا نملكه 100مل", "عطر جديد اليوم لا نملكه 100مل"],
+        "مستوى_الثقة": ["green", "green"],
+        COL_COMP_LINK: ["http://x/10", "http://x/11"],
+        "سعر_المنافس": [100.0, 120.0],
+        "تاريخ_أول_رصد": [old, today],
+    })
+    s.our_catalog = pd.DataFrame({"المنتج": ["منتج مختلف تماماً"]})
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["_app_state_v2"] = s
+    at.session_state["nav_page"] = "🔍 منتجات مفقودة"
+    at.session_state["missing_conf"] = "مؤكد"
+    at.session_state["missing_sort"] = "الأحدث رصداً"
+    at.run()
+    assert not at.exception, list(at.exception)
+
+    # شارة 🆕 تظهر لمنتج اليوم (في أي caption على الصفحة)
+    captions = " ".join(c.value for c in at.caption)
+    assert "🆕" in captions, "شارة 🆕 يجب أن تظهر للمنتج المرصود حديثاً"

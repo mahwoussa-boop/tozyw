@@ -61,3 +61,26 @@ def test_pipeline_owned_dropped_missing_kept() -> None:
     assert row["عدد_المنافسين"] == 2
     df = MissingService.to_dataframe(rows)
     assert isinstance(df, pd.DataFrame) and len(df) == 1
+
+
+def test_first_seen_passes_through() -> None:
+    """«تاريخ_أول_رصد» يمرّ من المرشّح إلى صف المفقود (لترتيب «الأحدث»)."""
+    matching = MatchingService(["منتجنا الوحيد 100 مل"])
+    svc = MissingService(matching, classify_kernel=FAKE)
+    rows = svc.compute([
+        {"product_name": "عطر نادر جدا ليس لدينا 100 مل", "min_price": 250,
+         "competitor_count": 1, "first_seen_at": "2026-07-09 03:00:00"},
+    ])
+    assert len(rows) == 1
+    assert rows[0]["تاريخ_أول_رصد"] == "2026-07-09 03:00:00"
+
+
+def test_first_seen_absent_is_safe() -> None:
+    """غياب «first_seen_at» في المرشّح ⇒ حقل فارغ آمن (لا كسر)."""
+    matching = MatchingService(["منتجنا الوحيد 100 مل"])
+    svc = MissingService(matching, classify_kernel=FAKE)
+    rows = svc.compute([
+        {"product_name": "عطر نادر اخر بلا تاريخ 100 مل", "min_price": 200,
+         "competitor_count": 1},
+    ])
+    assert rows[0]["تاريخ_أول_رصد"] == ""

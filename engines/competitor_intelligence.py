@@ -308,7 +308,8 @@ class CompetitorIntelligence:
         try:
             conn = self._get_conn()
             cur = conn.execute(
-                "SELECT product_name, brand, category, image_url, price, competitor, image_urls "
+                "SELECT product_name, brand, category, image_url, price, competitor, image_urls, "
+                "COALESCE(first_seen_at, added_at, '') "
                 f"FROM competitor_products_store {where} "
                 f"{'AND' if where else 'WHERE'} price > 0",
                 params
@@ -341,12 +342,12 @@ class CompetitorIntelligence:
         _capped = False
         missing_map = {}  # fingerprint → aggregated data
         for row in _stream_rows():
-            _pn, _br, _cat, _img, _price_raw, _comp, _imgs = (
-                row[0], row[1], row[2], row[3], row[4], row[5], row[6]
+            _pn, _br, _cat, _img, _price_raw, _comp, _imgs, _fs = (
+                row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]
             )
             r = {"product_name": _pn, "brand": _br, "category": _cat,
                  "image_url": _img, "price": _price_raw, "competitor": _comp,
-                 "image_urls": _imgs}
+                 "image_urls": _imgs, "first_seen_at": str(_fs or "")}
             fp = _fingerprint(r.get("product_name", ""), r.get("brand", ""))
             if not fp or len(fp) <= 5:
                 continue
@@ -366,6 +367,8 @@ class CompetitorIntelligence:
                     "category": r.get("category", ""),
                     "image_url": r.get("image_url", ""),
                     "image_urls": r.get("image_urls", ""),   # JSON: كل روابط الصور
+                    # أقدم رصد عبر كل المنافسين — «متى ظهر أول مرة في السوق».
+                    "first_seen_at": r.get("first_seen_at", ""),
                     "min_price": float(r.get("price", 0) or 0),
                     "max_price": float(r.get("price", 0) or 0),
                     # متوسط تدريجي (مجموع+عدّاد) بدل قائمة كل الأسعار — يحذف ~عشرات
@@ -385,6 +388,11 @@ class CompetitorIntelligence:
                     m["min_price"] = price
                 if price > m["max_price"]:
                     m["max_price"] = price
+                # أقدم رصد: نحتفظ بالأصغر (الأقدم) غير الفارغ — تواريخ ISO تقارَن نصياً.
+                _fs_new = r.get("first_seen_at", "")
+                _fs_cur = m.get("first_seen_at", "")
+                if _fs_new and (not _fs_cur or _fs_new < _fs_cur):
+                    m["first_seen_at"] = _fs_new
                 comp = r.get("competitor", "")
                 if comp and comp not in m["competitors"]:
                     m["competitors"].append(comp)

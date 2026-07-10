@@ -174,6 +174,49 @@ def _presence_badge(n: Any) -> str:
     return f"⚡ موجود عند {n} منافسين" if n >= 2 else ""
 
 
+_FIRST_SEEN_COL = "تاريخ_أول_رصد"
+_NEW_WINDOW_DAYS = 7
+
+
+def _days_since_seen(date_str: Any) -> Optional[int]:
+    """عدد الأيام منذ أول رصد (None إن غاب التاريخ أو تعذّر تحليله). خالص وآمن."""
+    s = str(date_str or "").strip()
+    if not s:
+        return None
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(s[:19]) if len(s) >= 19 else datetime.fromisoformat(s[:10])
+        return max((datetime.now() - dt).days, 0)
+    except (ValueError, TypeError):
+        return None
+
+
+def _new_badge(row: Any) -> str:
+    """شارة «🆕 جديد» إن رُصد المنتج أول مرة خلال آخر أسبوع (عرض فقط)."""
+    if not hasattr(row, "get"):
+        return ""
+    days = _days_since_seen(row.get(_FIRST_SEEN_COL))
+    if days is None or days > _NEW_WINDOW_DAYS:
+        return ""
+    return "🆕 جديد اليوم" if days == 0 else f"🆕 جديد — رُصد قبل {days} يوم"
+
+
+def sort_newest(df: pd.DataFrame) -> pd.DataFrame:
+    """فرز «الأحدث رصداً» تنازلياً على ``تاريخ_أول_رصد`` (ثقة تكسر التعادل).
+
+    آمن تماماً: غياب العمود ⇒ يعيد الفرز الذكي المعتاد دون كسر.
+    """
+    if df is None or df.empty:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    if _FIRST_SEEN_COL not in df.columns:
+        return smart_sort(df)
+    df = df.copy()
+    # الأحدث أولاً: نص فارغ يُدفَع للأسفل (يُعامَل كأقدم شيء).
+    df["_sort_seen"] = df[_FIRST_SEEN_COL].astype(str).replace("", "0")
+    df = df.sort_values("_sort_seen", ascending=False, kind="stable")
+    return df.drop(columns=["_sort_seen"]).reset_index(drop=True)
+
+
 def smart_sort(df: pd.DataFrame, presence: Optional[dict] = None) -> pd.DataFrame:
     """فرز ذكي + طبقة أولوية «للقراءة فقط».
 
@@ -498,8 +541,9 @@ def _render_interactive_card(
         _badge = _presence_badge(
             row.get(_PRESENCE_COL, 0) if hasattr(row, "get") else 0,
         )
-        if _badge:
-            st.caption(_badge)
+        _fresh = _new_badge(row)
+        if _badge or _fresh:
+            st.caption(" · ".join(b for b in (_fresh, _badge) if b))
 
     # ── صف 2: أدوات التحكم أسفل البطاقة (تخطيط محسّن) ──
     comp_price = 0.0
@@ -907,11 +951,15 @@ def render(
     # ── لوحة «قد تملكه باسم آخر» (مطابقة دقيقة — دقّة المفقودات دون فقدان بيانات) ──
     _render_owned_elsewhere(missing_df, state)
 
-    # ── صف الفلاتر المدمج (ثقة + تصدير + أدوات AI) ──
-    fc1, fc2 = st.columns([3, 2])
+    # ── صف الفلاتر المدمج (ثقة + ترتيب + تصدير + أدوات AI) ──
+    fc1, fc_sort, fc2 = st.columns([2, 2, 2])
     choice = fc1.selectbox(
         "🎯 مستوى الثقة", _CONF_CHOICES, key="missing_conf",
         index=1,  # افتراضي: مؤكد — يمنع ظهور غير المؤكدة
+    )
+    sort_mode = fc_sort.selectbox(
+        "🔀 الترتيب", ("الأهم أولاً", "الأحدث رصداً"), key="missing_sort",
+        index=0,  # افتراضي: الأهم (الأكثر حضوراً عند المنافسين)
     )
 
     # ── أدوات متقدمة في popover (AI + تصدير) ──
@@ -938,10 +986,9 @@ def render(
     from conf.constants import DATA_DIR
     render_review_ai_panel(missing_df, DATA_DIR, ai_service=ai_service)
 
-    # ── فلترة + فرز ذكي (green في القمة) ──
-    view_df = smart_sort(
-        active_missing(filter_by_confidence(missing_df, choice), state)
-    )
+    # ── فلترة + فرز (الأهم أولاً افتراضياً، أو الأحدث رصداً) ──
+    _filtered = active_missing(filter_by_confidence(missing_df, choice), state)
+    view_df = sort_newest(_filtered) if sort_mode == "الأحدث رصداً" else smart_sort(_filtered)
 
     if view_df.empty:
         st.info("لا منتجات مطابقة للفلتر المختار.")
