@@ -255,6 +255,30 @@ def sort_newest(df: pd.DataFrame) -> pd.DataFrame:
     return df.drop(columns=["_sort_seen"]).reset_index(drop=True)
 
 
+def sort_most_rated(df: pd.DataFrame) -> pd.DataFrame:
+    """فرز «الأكثر طلباً» تنازلياً على إجمالي تقييمات المنتج بالسوق.
+
+    يقرأ ``total_rating_count`` من كاش أكبر منافس عبر norm_name المطبَّع. آمن
+    تماماً: غياب الكاش/العمود ⇒ يعيد الفرز الذكي دون كسر (لا إشارة ⇒ سلوك اليوم).
+    """
+    if df is None or df.empty or "منتج_المنافس" not in df.columns:
+        return smart_sort(df) if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    pres = _top_competitors()
+    if not pres:
+        return smart_sort(df)
+    try:
+        from engines.mahally_scraper import MahallyScraper
+        df = df.copy()
+        keys = df["منتج_المنافس"].astype(str).map(MahallyScraper.normalize)
+        df["_sort_rated"] = [
+            int((pres.get(k) or {}).get("total_rating_count", 0)) for k in keys
+        ]
+        df = df.sort_values("_sort_rated", ascending=False, kind="stable")
+        return df.drop(columns=["_sort_rated"]).reset_index(drop=True)
+    except Exception:
+        return smart_sort(df)
+
+
 def smart_sort(df: pd.DataFrame, presence: Optional[dict] = None) -> pd.DataFrame:
     """فرز ذكي + طبقة أولوية «للقراءة فقط».
 
@@ -1000,7 +1024,8 @@ def render(
         index=1,  # افتراضي: مؤكد — يمنع ظهور غير المؤكدة
     )
     sort_mode = fc_sort.selectbox(
-        "🔀 الترتيب", ("الأهم أولاً", "الأحدث رصداً"), key="missing_sort",
+        "🔀 الترتيب", ("الأهم أولاً", "الأحدث رصداً", "🔥 الأكثر طلباً (تقييماً)"),
+        key="missing_sort",
         index=0,  # افتراضي: الأهم (الأكثر حضوراً عند المنافسين)
     )
 
@@ -1028,9 +1053,14 @@ def render(
     from conf.constants import DATA_DIR
     render_review_ai_panel(missing_df, DATA_DIR, ai_service=ai_service)
 
-    # ── فلترة + فرز (الأهم أولاً افتراضياً، أو الأحدث رصداً) ──
+    # ── فلترة + فرز (الأهم أولاً افتراضياً · الأحدث رصداً · الأكثر طلباً) ──
     _filtered = active_missing(filter_by_confidence(missing_df, choice), state)
-    view_df = sort_newest(_filtered) if sort_mode == "الأحدث رصداً" else smart_sort(_filtered)
+    if sort_mode == "الأحدث رصداً":
+        view_df = sort_newest(_filtered)
+    elif sort_mode.endswith("(تقييماً)"):
+        view_df = sort_most_rated(_filtered)
+    else:
+        view_df = smart_sort(_filtered)
 
     if view_df.empty:
         st.info("لا منتجات مطابقة للفلتر المختار.")

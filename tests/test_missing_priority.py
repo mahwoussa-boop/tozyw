@@ -125,3 +125,34 @@ def test_days_since_seen_parsing():
     assert _days_since_seen("") is None
     assert _days_since_seen("نص غير صالح") is None
     assert _days_since_seen("2026-07-01") is not None  # تاريخ فقط بلا وقت
+
+
+# ── فرز «الأكثر طلباً (تقييماً)» — الأكثر تقييماً وليس عندك ──────────────
+from engines.mahally_scraper import MahallyScraper as _MS
+from ui.pages.missing import sort_most_rated
+
+
+def test_sort_most_rated_by_market_total(monkeypatch):
+    import ui.pages.missing as mp
+    k_hi = _MS.normalize("عطر مطلوب")
+    k_lo = _MS.normalize("عطر عادي")
+    monkeypatch.setattr(mp, "_topcomp_loaded", True, raising=False)
+    monkeypatch.setattr(mp, "_topcomp_cache", {
+        k_hi: {"total_rating_count": 900},
+        k_lo: {"total_rating_count": 30},
+    }, raising=False)
+    df = _df([
+        {_CONF: "green", "منتج_المنافس": "عطر عادي"},
+        {_CONF: "green", "منتج_المنافس": "عطر مطلوب"},
+        {_CONF: "green", "منتج_المنافس": "عطر بلا تقييم"},  # غير موجود بالكاش ⇒ 0
+    ])
+    out = sort_most_rated(df)
+    assert list(out["منتج_المنافس"]) == ["عطر مطلوب", "عطر عادي", "عطر بلا تقييم"]
+
+
+def test_sort_most_rated_no_cache_falls_back(monkeypatch):
+    import ui.pages.missing as mp
+    monkeypatch.setattr(mp, "_topcomp_loaded", True, raising=False)
+    monkeypatch.setattr(mp, "_topcomp_cache", {}, raising=False)
+    df = _df([{_CONF: "green", "منتج_المنافس": "x", "عدد_المنافسين": 1}])
+    assert len(sort_most_rated(df)) == 1   # لا كسر
