@@ -47,3 +47,47 @@ def test_owned_panel_scan_and_hide():
     s = at.session_state["_app_state_v2"]
     assert s.is_hidden(_OWNED), "المُطابَق يجب أن يُخفى"
     assert not s.is_hidden(_GENUINE), "المفقود الفعلي يجب أن يبقى"
+
+
+# منتج نملكه لكن التركيز غير مذكور عند المنافس ⇒ مطابقة «محتمل» (لا صارمة)
+_POSSIBLE = "عطر بولغاري مان وود ايسنس 60 مل"
+_POSSIBLE_OURS = "عطر بولغاري مان وود إيسنس أو دو برفيوم 60 مل"
+
+
+def _boot_possible():
+    s = AppState()
+    s.sections = {"price_raise": pd.DataFrame(
+        {"المنتج": ["منتج"], "السعر": [100.0], "سعر_المنافس": [80.0]})}
+    s.missing_df = pd.DataFrame({
+        COL_COMP_NAME: [_POSSIBLE, _GENUINE],
+        "مستوى_الثقة": ["green", "green"],
+        COL_COMP_LINK: ["http://x/3", "http://x/2"],
+        "سعر_المنافس": [200.0, 120.0],
+    })
+    s.our_catalog = pd.DataFrame({"المنتج": [_POSSIBLE_OURS]})
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["_app_state_v2"] = s
+    at.session_state["nav_page"] = "🔍 منتجات مفقودة"
+    at.run()
+    return at
+
+
+def test_possible_panel_scan_and_hide():
+    """الطبقة «محتمل»: تظهر تحت الصارمة، وزرّ «أملكه» يُخفي المُطابَق المحتمل فقط."""
+    at = _boot_possible()
+    assert not at.exception, list(at.exception)
+
+    at.button(key="owned_scan").click().run()
+    assert not at.exception, list(at.exception)
+
+    # زرّ الطبقة المحتملة موجود (poss_hide_0) بينما الجماعي (owned_hide_all) غائب
+    poss = [b for b in at.button if b.key == "poss_hide_0"]
+    assert poss, "زرّ المطابقة المحتملة يجب أن يظهر"
+    assert not [b for b in at.button if b.key == "owned_hide_all"], \
+        "لا زرّ جماعي حين لا مطابقات صارمة"
+
+    poss[0].click().run()
+    assert not at.exception, list(at.exception)
+    s = at.session_state["_app_state_v2"]
+    assert s.is_hidden(_POSSIBLE), "المطابق المحتمل يُخفى بعد «أملكه»"
+    assert not s.is_hidden(_GENUINE), "المفقود الفعلي يبقى"

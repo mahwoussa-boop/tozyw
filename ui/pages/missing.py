@@ -757,6 +757,7 @@ def _render_review_duplicates() -> None:
 
 
 _OWNED_CACHE_KEY = "_owned_matches"
+_POSSIBLE_CACHE_KEY = "_possible_matches"
 _OWNED_SIG_KEY = "_owned_matches_sig"
 _OWNED_DISMISSED_KEY = "_owned_dismissed"
 
@@ -792,8 +793,11 @@ def _render_owned_elsewhere(missing_df: pd.DataFrame, state: AppState) -> None:
 
         if st.session_state.get(_OWNED_SIG_KEY) != sig:
             with st.spinner("فحص دقيق للمطابقات… قد يستغرق دقيقة على كتالوج كبير"):
-                from services.ownership_matcher import find_owned_matches
+                from services.ownership_matcher import (
+                    find_owned_matches, find_possible_matches,
+                )
                 st.session_state[_OWNED_CACHE_KEY] = find_owned_matches(missing_df, our_df)
+                st.session_state[_POSSIBLE_CACHE_KEY] = find_possible_matches(missing_df, our_df)
                 st.session_state[_OWNED_SIG_KEY] = sig
                 st.session_state[_OWNED_DISMISSED_KEY] = set()
 
@@ -802,39 +806,72 @@ def _render_owned_elsewhere(missing_df: pd.DataFrame, state: AppState) -> None:
             m for m in st.session_state.get(_OWNED_CACHE_KEY, [])
             if not state.is_hidden(m.comp_name) and m.comp_name not in dismissed
         ]
-        if not matches:
+        pmatches = [
+            m for m in st.session_state.get(_POSSIBLE_CACHE_KEY, [])
+            if not state.is_hidden(m.comp_name) and m.comp_name not in dismissed
+        ]
+        if not matches and not pmatches:
             st.success("✅ لا مكرّرات متبقّية — قسم المفقودات نظيف مما تملكه باسم آخر.")
             return
 
-        st.markdown(f"**{len(matches)}** منتجاً مفقوداً يبدو أنك تملكه باسم آخر:")
-        if st.button(f"🗑️ أملكها كلها — أزِل الـ{len(matches)} من المفقودات",
-                     key="owned_hide_all", use_container_width=True):
-            for m in matches:
-                state.hide(m.comp_name)
-                state.log_action(key=m.comp_name, name=m.comp_name,
-                                 action="أملكه باسم آخر",
-                                 detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
-            state.persist_results()
-            st.rerun()
-
-        for i, m in enumerate(matches[:100]):
-            c1, c2, c3 = st.columns([6, 2, 2])
-            c1.markdown(
-                f"**{m.comp_name}**<br><span style='color:#8a8a8a;font-size:12px'>"
-                f"عندك: {m.our_name}</span>", unsafe_allow_html=True,
-            )
-            if c2.button("🗑️ أملكه", key=f"own_hide_{i}", use_container_width=True):
-                state.hide(m.comp_name)
-                state.log_action(key=m.comp_name, name=m.comp_name,
-                                 action="أملكه باسم آخر",
-                                 detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
+        if matches:
+            st.markdown(f"**{len(matches)}** منتجاً مفقوداً يبدو أنك تملكه باسم آخر:")
+            if st.button(f"🗑️ أملكها كلها — أزِل الـ{len(matches)} من المفقودات",
+                         key="owned_hide_all", use_container_width=True):
+                for m in matches:
+                    state.hide(m.comp_name)
+                    state.log_action(key=m.comp_name, name=m.comp_name,
+                                     action="أملكه باسم آخر",
+                                     detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
                 state.persist_results()
                 st.rerun()
-            if c3.button("✅ جديد", key=f"own_keep_{i}", use_container_width=True):
-                dismissed = set(st.session_state.get(_OWNED_DISMISSED_KEY, set()))
-                dismissed.add(m.comp_name)
-                st.session_state[_OWNED_DISMISSED_KEY] = dismissed
-                st.rerun()
+
+            for i, m in enumerate(matches[:100]):
+                c1, c2, c3 = st.columns([6, 2, 2])
+                c1.markdown(
+                    f"**{m.comp_name}**<br><span style='color:#8a8a8a;font-size:12px'>"
+                    f"عندك: {m.our_name}</span>", unsafe_allow_html=True,
+                )
+                if c2.button("🗑️ أملكه", key=f"own_hide_{i}", use_container_width=True):
+                    state.hide(m.comp_name)
+                    state.log_action(key=m.comp_name, name=m.comp_name,
+                                     action="أملكه باسم آخر",
+                                     detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
+                    state.persist_results()
+                    st.rerun()
+                if c3.button("✅ جديد", key=f"own_keep_{i}", use_container_width=True):
+                    dismissed = set(st.session_state.get(_OWNED_DISMISSED_KEY, set()))
+                    dismissed.add(m.comp_name)
+                    st.session_state[_OWNED_DISMISSED_KEY] = dismissed
+                    st.rerun()
+
+        # طبقة «محتمل» — أقلّ ثقة، بلا زرّ جماعي، تُراجَع فرداً فرداً
+        if pmatches:
+            if matches:
+                st.divider()
+            st.markdown(
+                f"🔸 **وربّما تملك هذه أيضاً** ({len(pmatches)}) — أقلّ تأكيداً "
+                "(الحجم أو التركيز غير مذكور على أحد الطرفين). **راجِع كلّاً على حدة**:"
+            )
+            for i, m in enumerate(pmatches[:100]):
+                c1, c2, c3 = st.columns([6, 2, 2])
+                c1.markdown(
+                    f"**{m.comp_name}**<br><span style='color:#8a8a8a;font-size:12px'>"
+                    f"عندك: {m.our_name} — <i>{m.reason}</i></span>",
+                    unsafe_allow_html=True,
+                )
+                if c2.button("🗑️ أملكه", key=f"poss_hide_{i}", use_container_width=True):
+                    state.hide(m.comp_name)
+                    state.log_action(key=m.comp_name, name=m.comp_name,
+                                     action="أملكه باسم آخر (محتمل)",
+                                     detail=f"موجود في كتالوجك: {m.our_name}", kind="hidden")
+                    state.persist_results()
+                    st.rerun()
+                if c3.button("✅ جديد", key=f"poss_keep_{i}", use_container_width=True):
+                    dismissed = set(st.session_state.get(_OWNED_DISMISSED_KEY, set()))
+                    dismissed.add(m.comp_name)
+                    st.session_state[_OWNED_DISMISSED_KEY] = dismissed
+                    st.rerun()
 
 
 def render(
