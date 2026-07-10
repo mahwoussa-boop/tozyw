@@ -1700,6 +1700,12 @@ def migrate_db_v26():
         cur = conn.cursor()
 
         # ── 1. جدول سجل الأتمتة ──
+        # 🟡 RESERVED-KEEP (2026-07-10 — بقرار المالك: وسمٌ توثيقي قابل للتراجع، لا حذف):
+        # `automation_log` مخطَّطٌ محجوز لميزة «الأتمتة الذكية» المخفيّة عمداً
+        # (HIDDEN_PAGES: «⚡ أتمتة Make» / «🔄 الأتمتة الذكية»). حالياً 0 صفوف وبلا أيّ
+        # كاتب (INSERT) أو قارئ في المستودع كله (تحقُّق grep شامل 2026-07-10) — لا تفترض
+        # أنه يلتقط شيئاً. جملة CREATE أدناه حيّة وضرورية (ترحيل idempotent) فتبقى كما هي؛
+        # «تشغيله» = وصله بصفحات الأتمتة عند إظهارها لاحقاً. لا يُحذف.
         cur.execute("""CREATE TABLE IF NOT EXISTS automation_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT DEFAULT (datetime('now','localtime')),
