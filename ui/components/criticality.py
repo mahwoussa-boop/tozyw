@@ -181,3 +181,44 @@ def criticality_counts(df: pd.DataFrame) -> dict[str, int]:
     for level in base:
         base[level] = int(counts.get(level, 0))
     return base
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  ترتيب «الأهم أولاً» (طلب المالك): الأكثر منافسين أرخص منّا = الأكثر خسارة = أهمّ
+# ══════════════════════════════════════════════════════════════════════
+_PRIORITY_COL = "_أولوية_عرض"  # عمود فرز عابر (لا يمسّ بيانات المصدر).
+
+
+def competitors_below_count(row: Any) -> int:
+    """عدد المنافسين الذين سعرهم **أقل من سعرنا** (0 < سعر المنافس < سعرنا). خالص.
+
+    إشارة «نخسر»: كلّما زاد عدد المنافسين الأرخص منّا زادت أهمية المنتج (سعرنا مرتفع
+    نسبةً للسوق ⇒ فرصة/تهديد أكبر). آمنة تماماً: أي غياب سعر/تفاصيل ⇒ 0 (fail-open)
+    فلا تُصعّد منتجاً بلا بيانات ولا تكسر القسم.
+    """
+    try:
+        our = _f(_get(row, COL_OUR_PRICE, 0))
+        if our <= 0:
+            return 0
+        from ui.components.product_card import parse_competitor_details  # كسول (تجنّب دورة)
+        comps = parse_competitor_details(row)
+        return sum(1 for c in comps if 0 < _f(c.get("price")) < our)
+    except Exception:
+        return 0
+
+
+def priority_sorted(df: pd.DataFrame) -> pd.DataFrame:
+    """يرتّب القسم «الأهم أولاً» بعدد المنافسين الأرخص منّا تنازلياً. خالص وآمن.
+
+    **عرض فقط** — يعمل على نسخة (df.copy) فلا يمسّ بيانات المصدر، ويحافظ على الترتيب
+    الأصلي عند التساوي (kind=stable). أي خطأ ⇒ يعيد df كما هو (لا يكسر القسم).
+    """
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    try:
+        d = df.copy()
+        d[_PRIORITY_COL] = d.apply(competitors_below_count, axis=1)
+        d = d.sort_values(_PRIORITY_COL, ascending=False, kind="stable")
+        return d.drop(columns=[_PRIORITY_COL]).reset_index(drop=True)
+    except Exception:
+        return df

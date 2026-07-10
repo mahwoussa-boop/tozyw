@@ -189,6 +189,28 @@ def _handle_bulk(
 
 
 
+def _priority_sorted_cached(df: pd.DataFrame, key: str) -> pd.DataFrame:
+    """يرتّب القسم «الأهم أولاً» مرّة لكل (قسم، حجم) ويُخبّئ الناتج في session_state.
+
+    الفرز (عدد المنافسين الأرخص منّا تنازلياً) يفكّ تفاصيل منافسي كل صفّ، فيُحسب
+    **مرّة** لا كل تفاعل. عرض فقط — لا يمسّ ``state.sections``. أي خطأ ⇒ df كما هو.
+    """
+    try:
+        import streamlit as st
+        from ui.components.criticality import priority_sorted
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            return df
+        cache_key = f"_prio_sorted::{key}::{len(df)}"
+        cached = st.session_state.get(cache_key)
+        if isinstance(cached, pd.DataFrame) and len(cached) == len(df):
+            return cached
+        out = priority_sorted(df)
+        st.session_state[cache_key] = out
+        return out
+    except Exception:
+        return df
+
+
 def render_section_page(
     state: AppState,
     sections: dict[str, pd.DataFrame],
@@ -207,6 +229,9 @@ def render_section_page(
     # حماية من sections=None أثناء الانتقال (Error Boundary).
     safe_sections = sections if isinstance(sections, dict) else {}
     df = section_dataframe(safe_sections, section)
+    # ── ترتيب «الأهم أولاً» (طلب المالك): الأكثر منافسين أرخص منّا في القمة ──
+    # مُخبّأ لكل (قسم، حجم) لتفادي إعادة الحساب كل تفاعل؛ عرض فقط لا يمسّ المصدر.
+    df = _priority_sorted_cached(df, key)
     render_page_header(section_badge(section)[0], section=section, count=len(df))
     if df.empty:
         if state.analysis_results is None:
