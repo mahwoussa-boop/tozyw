@@ -507,6 +507,19 @@ class ScraperService:
                     )
                 except Exception as exc:
                     logger.warning("تحديث تقييم المتاجر فشل (تجاهل): %s", exc)
+                # ── اكتشاف متاجر عطور جديدة (🔎) — نهاية الجولة، تجاهل الخطأ ──
+                try:
+                    from services.store_discovery_service import refresh_discovered_stores
+                    _t0 = time.time()
+                    _known = [int(getattr(c, "mahally_store_id", 0) or 0)
+                              for c in self.list_competitors()]
+                    _nd = refresh_discovered_stores(_known)
+                    logger.info(
+                        "🔎 اكتشاف متاجر جديدة (نهاية الجولة): %d في %.0fs",
+                        _nd, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("اكتشاف المتاجر الجديدة فشل (تجاهل): %s", exc)
             # ── تحديث حرارة المنافسين لجولة الكشط القادمة (لا يمسّ النتائج) ──
             try:
                 from services.volatility_service import rebuild_competitor_heat

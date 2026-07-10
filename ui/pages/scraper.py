@@ -159,6 +159,55 @@ def _render_unlinked(st: object, unlinked: list[dict]) -> None:
     st.caption("لتفعيل الكشط الآلي لهذه المتاجر: أضِف رابط mahally.com/stores/ID لكلٍّ منها عبر «➕ إضافة متجر منافس».")
 
 
+def _render_discovered(st: object, scraper: ScraperService,
+                       competitors: list) -> None:
+    """قسم «متاجر عطور جديدة مكتشفة» — متاجر في السوق لم نكشطها بعد.
+
+    يقرأ الكاش المخزّن (discovered_stores)، ويتيح إعادة الاكتشاف بزرّ (شبكة)،
+    وإضافة أيّ متجر بنقرة عبر معرّفه. آمن: أي غياب/فشل ⇒ لا يظهر شيء يكسر.
+    """
+    from services.store_discovery_service import (
+        discovered_stores_list,
+        refresh_discovered_stores,
+    )
+
+    with st.expander("🔎 متاجر عطور جديدة في السوق (لم نكشطها بعد)", expanded=False):
+        st.caption(
+            "متاجر تبيع العطور على «محلي» وليست في قائمتك — مرتّبة بعدد المنتجات. "
+            "«اكتشف» يفحص السوق مباشرةً (قد يأخذ ~15 ثانية)."
+        )
+        if st.button("🔍 اكتشف متاجر جديدة الآن", key="sc_discover"):
+            with st.spinner("جاري فحص السوق…"):
+                known = [int(getattr(c, "mahally_store_id", 0) or 0) for c in competitors]
+                n = refresh_discovered_stores(known)
+            st.success(f"اكتُشِف {n} متجراً جديداً" if n else "لم يُكتشف متاجر جديدة الآن")
+
+        found = discovered_stores_list()
+        if not found:
+            st.info("لا متاجر مكتشفة بعد — اضغط «اكتشف» لفحص السوق.")
+            return
+
+        for d in found:
+            c1, c2 = st.columns([5, 1])
+            rating = (f" · ★{d['rating_avg']:.1f} ({d['rating_count']:,})"
+                      if d["rating_count"] > 0 else "")
+            c1.markdown(
+                f"**{d['store_name'] or 'متجر #' + str(d['store_id'])}** — "
+                f"{d['product_count']:,} منتج عطري{rating}  \n"
+                f"<span style='color:#94A3B8;font-size:.78rem'>معرّف: {d['store_id']}</span>",
+                unsafe_allow_html=True,
+            )
+            if c2.button("➕ أضِفه", key=f"sc_disc_add_{d['store_id']}"):
+                try:
+                    comp = scraper.add_competitor(
+                        d["store_name"] or f"متجر {d['store_id']}",
+                        f"https://mahally.com/stores/{d['store_id']}/",
+                    )
+                    st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
+                except Exception as exc:
+                    st.error(str(exc))
+
+
 def render(state: AppState, scraper: ScraperService) -> None:
     """يعرض صفحة كشط المنافسين كاملة (ملخّص + كشط الكل + متاجر بما كُشط منها)."""
     import streamlit as st
@@ -175,6 +224,10 @@ def render(state: AppState, scraper: ScraperService) -> None:
         _render_add(scraper)
     with col_all:
         _render_scrape_all(st, scraper, competitors)
+
+    # ── متاجر عطور جديدة مكتشفة في السوق (لم نكشطها بعد) ──
+    _render_discovered(st, scraper, competitors)
+
     st.divider()
     if not competitors:
         st.info("لا متاجر مُعرَّفة بمعرّف محلي — أضِف متجراً عبر الزر أعلاه")
