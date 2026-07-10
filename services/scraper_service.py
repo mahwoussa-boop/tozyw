@@ -485,6 +485,17 @@ class ScraperService:
                     )
                 except Exception as exc:
                     logger.warning("إعادة بناء كاش الفرص فشلت (تجاهل): %s", exc)
+                # ── كاش «أكبر منافس» (وسم الأقوى تقييماً) — نهاية الجولة، تجاهل الخطأ ──
+                try:
+                    from services.top_competitor_service import rebuild_top_competitor
+                    _t0 = time.time()
+                    _nt = rebuild_top_competitor()
+                    logger.info(
+                        "⭐ كاش أكبر منافس (نهاية الجولة): %d صفّ في %.0fs",
+                        _nt, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("إعادة بناء كاش أكبر منافس فشلت (تجاهل): %s", exc)
             # ── تحديث حرارة المنافسين لجولة الكشط القادمة (لا يمسّ النتائج) ──
             try:
                 from services.volatility_service import rebuild_competitor_heat

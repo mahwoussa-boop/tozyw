@@ -177,6 +177,44 @@ def _presence_badge(n: Any) -> str:
 _FIRST_SEEN_COL = "تاريخ_أول_رصد"
 _NEW_WINDOW_DAYS = 7
 
+_topcomp_cache: dict = {}
+_topcomp_loaded = False
+
+
+def _top_competitors(force: bool = False) -> dict:
+    """خريطة ``{norm_name: {competitor, rating_count, rating_avg}}`` (أكبر منافس).
+
+    دفعة واحدة مُخبّأة في الذاكرة (قراءة مفهرسة ~75م.ث للكل). آمنة تماماً: أي
+    خطأ/غياب كاش ⇒ ``{}`` فلا تُظهر وسماً ولا تكسر الصفحة.
+    """
+    global _topcomp_loaded
+    if _topcomp_loaded and not force:
+        return _topcomp_cache
+    try:
+        from services.top_competitor_service import top_competitor_map
+        _topcomp_cache.clear()
+        _topcomp_cache.update(top_competitor_map())
+        _topcomp_loaded = True
+    except Exception:
+        return {}
+    return _topcomp_cache
+
+
+def _top_competitor_badge_for(row: Any) -> str:
+    """وسم «⭐ الأقوى» لصف مفقود عبر norm_name المطبَّع (عرض فقط، فارغ آمن)."""
+    if not hasattr(row, "get"):
+        return ""
+    pres = _top_competitors()
+    if not pres:
+        return ""
+    try:
+        from engines.mahally_scraper import MahallyScraper
+        from services.top_competitor_service import top_competitor_badge
+        key = MahallyScraper.normalize(str(row.get("منتج_المنافس", "")))
+        return top_competitor_badge(pres.get(key))
+    except Exception:
+        return ""
+
 
 def _days_since_seen(date_str: Any) -> Optional[int]:
     """عدد الأيام منذ أول رصد (None إن غاب التاريخ أو تعذّر تحليله). خالص وآمن."""
@@ -544,6 +582,10 @@ def _render_interactive_card(
         _fresh = _new_badge(row)
         if _badge or _fresh:
             st.caption(" · ".join(b for b in (_fresh, _badge) if b))
+        # وسم «⭐ الأقوى»: أكثر منافس تقييماً على هذا المنتج (عرض فقط، فارغ آمن).
+        _strong = _top_competitor_badge_for(row)
+        if _strong:
+            st.caption(_strong)
 
     # ── صف 2: أدوات التحكم أسفل البطاقة (تخطيط محسّن) ──
     comp_price = 0.0

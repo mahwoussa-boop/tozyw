@@ -122,3 +122,41 @@ def test_newest_sort_and_new_badge_render():
     # شارة 🆕 تظهر لمنتج اليوم (في أي caption على الصفحة)
     captions = " ".join(c.value for c in at.caption)
     assert "🆕" in captions, "شارة 🆕 يجب أن تظهر للمنتج المرصود حديثاً"
+
+
+# ── وسم «⭐ الأقوى» داخل العملية (الطلب 3 م1) ─────────────────────────
+def test_top_competitor_badge_render(tmp_path, monkeypatch):
+    """الصفحة تعرض وسم «⭐ الأقوى» لمنتج مفقود له أكبر منافس تقييماً."""
+    from engines.mahally_scraper import MahallyScraper
+    import ui.pages.missing as mp
+
+    comp_name = "عطر مفقود له منافس قوي 100مل"
+    key = MahallyScraper.normalize(comp_name)
+    # نحقن كاش «أكبر منافس» مباشرة (نتفادى القاعدة الحيّة تماماً)
+    monkeypatch.setattr(mp, "_topcomp_loaded", True, raising=False)
+    monkeypatch.setattr(
+        mp, "_topcomp_cache",
+        {key: {"competitor": "متجر_قوي", "rating_count": 321, "rating_avg": 4.6}},
+        raising=False,
+    )
+
+    s = AppState()
+    s.sections = {"price_raise": pd.DataFrame(
+        {"المنتج": ["منتج"], "السعر": [100.0], "سعر_المنافس": [80.0]})}
+    s.missing_df = pd.DataFrame({
+        COL_COMP_NAME: [comp_name],
+        "مستوى_الثقة": ["green"],
+        COL_COMP_LINK: ["http://x/50"],
+        "سعر_المنافس": [150.0],
+    })
+    s.our_catalog = pd.DataFrame({"المنتج": ["منتج مختلف تماماً"]})
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["_app_state_v2"] = s
+    at.session_state["nav_page"] = "🔍 منتجات مفقودة"
+    at.session_state["missing_conf"] = "مؤكد"
+    at.run()
+    assert not at.exception, list(at.exception)
+
+    captions = " ".join(c.value for c in at.caption)
+    assert "⭐ الأقوى: متجر_قوي" in captions
+    assert "321 تقييم" in captions
