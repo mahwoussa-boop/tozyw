@@ -942,6 +942,12 @@ async def scrape_one_store(
     state.save()
 
     try:
+        # 🟡 RESERVED-KEEP (2026-07-10 — بقرار المالك: توثيق قابل للتراجع، لا حذف):
+        # وحدة engines/sitemap_resolve مفقودة من حادثة فقدان الملفات (2026-06-28)
+        # ولم تُستَرجَع بعد من محجر مضاد الفيروسات. هذا المسار (async_scraper) خامل:
+        # لا مستورد إنتاجي له (المسار الحيّ عبر services/scraper_service)، والاستيراد
+        # أدناه مطوَّق بـ except ImportError فلا ينهار — الميزة صامتة فقط لا معطوبة.
+        # «تشغيله» = استرجاع الوحدة المفقودة (مشروع مستقل مسجَّل في ذاكرة الحادثة). لا يُحذف.
         from engines.sitemap_resolve import (
             SitemapDiscoveryError,
             resolve_product_entries,
