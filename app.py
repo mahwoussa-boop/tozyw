@@ -381,10 +381,11 @@ def _sync_nav() -> None:
 
 def _sidebar(state: AppState, container: Container) -> str:
     """شريط جانبي لاختيار القسم (أزرار متوسطة–كبيرة)."""
+    from config import APP_VERSION
     from ui.components.page_header import sidebar_nav_css
 
     st.sidebar.markdown(sidebar_nav_css(), unsafe_allow_html=True)
-    st.sidebar.title("🧪 مهووس v4")
+    st.sidebar.title(f"🧪 مهووس {APP_VERSION}")
     # الإشعارات: قابلة للعرض والمسح (ليست نصاً عالقاً) — تُسرد آخرها مع زرّ تحديد كمقروء.
     try:
         unread = container.notifier.unread_count()
