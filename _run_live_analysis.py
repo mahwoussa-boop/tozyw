@@ -9,18 +9,42 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 
-def find_latest_catalog():
+def _is_salla_product_export(path):
+    """يتأكّد أن الملف تصدير منتجات سلة فعلي (لا SEO/ماركات) عبر صفّ الميتا أو أعمدته."""
+    try:
+        import pandas as pd
+        peek = pd.read_excel(path, header=None, nrows=1)
+        if str(peek.iloc[0, 0]).strip() == "بيانات المنتج":
+            return True
+        cols = {str(c) for c in pd.read_excel(path, nrows=0).columns}
+        return ("سعر المنتج" in cols) and any(("اسم المنتج" in c or "أسم المنتج" in c) for c in cols)
+    except Exception:
+        return False
+
+
+def find_latest_catalog(explicit=None):
+    """يختار أحدث تصدير منتجات سلة فعلي؛ المسار الصريح يفوز دائماً (أدقّ خيار)."""
+    if explicit:
+        if os.path.exists(explicit):
+            return explicit
+        raise FileNotFoundError(f"catalog not found: {explicit}")
+    dl = os.path.join(os.path.expanduser("~"), "Downloads")
     patterns = [
-        os.path.join(os.path.expanduser("~"), "Downloads", "*", "mahwous_*_products.xlsx"),
-        os.path.join(os.path.expanduser("~"), "Downloads", "mahwous_*_products.xlsx"),
+        os.path.join(dl, "*", "mahwous_*_products.xlsx"),
+        os.path.join(dl, "mahwous_*_products.xlsx"),
+        os.path.join(dl, "*Mahwous Perfumes تصدير المنتجات*.xlsx"),
     ]
     files = []
     for p in patterns:
         files.extend(glob.glob(p))
-    if not files:
-        raise FileNotFoundError("no catalog found")
-    files.sort(key=os.path.getmtime, reverse=True)
-    return files[0]
+    files = sorted(set(files), key=os.path.getmtime, reverse=True)
+    # أحدث ملف يجتاز فحص «تصدير منتجات سلة» — يمنع الوقوع على SEO/ماركات/كتالوج قديم
+    for f in files:
+        if _is_salla_product_export(f):
+            return f
+    if files:
+        return files[0]
+    raise FileNotFoundError("no catalog found")
 
 
 def main():
@@ -29,9 +53,11 @@ def main():
     print("  MAHWOUS v2 -- Live Analysis + Competitor Funnel")
     print("=" * 70)
 
-    catalog_path = find_latest_catalog()
+    explicit = sys.argv[1] if len(sys.argv) > 1 else None
+    catalog_path = find_latest_catalog(explicit)
+    mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(catalog_path)))
     print(f"\n[1/7] CATALOG: {os.path.basename(catalog_path)}")
-    print(f"       Size: {os.path.getsize(catalog_path):,} bytes")
+    print(f"       Modified: {mtime}  |  Size: {os.path.getsize(catalog_path):,} bytes")
 
     print("\n[2/7] CONTAINER...")
     from bootstrap import build_container, run_missing_analysis, run_pricing_analysis
