@@ -20,7 +20,7 @@ from core.exceptions import RepositoryError
 
 _Params = Sequence[Any]
 
-_logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class DatabaseManager:
@@ -64,7 +64,7 @@ class DatabaseManager:
                 conn.execute("PRAGMA journal_mode=WAL")
             except sqlite3.OperationalError as exc:
                 # قاعدة على قرص شبكي/للقراءة فقط قد ترفض WAL — نتابع بوضع اليومية الافتراضي
-                _logger.warning(
+                logger.warning(
                     "تعذّر تفعيل WAL لقاعدة %s — متابعة بدون WAL: %s",
                     self._db_path, exc,
                 )
