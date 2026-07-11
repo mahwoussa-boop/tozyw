@@ -222,6 +222,22 @@ def _priority_sorted_cached(df: pd.DataFrame, key: str) -> pd.DataFrame:
         return df
 
 
+def reset_page_on_filter_change(key: str, filters: Any) -> None:
+    """يصفّر ترقيم القسم عند تغيّر أي فلتر — وإلا بقي المستخدم على صفحة فارغة.
+
+    يقارن بصمة الفلاتر (repr لـdataclass مجمّدة) بالمحفوظة في session_state؛
+    أول عرض يسجّل البصمة فقط دون تصفير (حفاظاً على أي حالة مستعادة).
+    """
+    import streamlit as st
+
+    sig = repr(filters)
+    sig_key = f"{key}_filters_sig"
+    prev = st.session_state.get(sig_key)
+    st.session_state[sig_key] = sig
+    if prev is not None and prev != sig:
+        st.session_state[f"{key}_page"] = 1
+
+
 def render_section_page(
     state: AppState,
     sections: dict[str, pd.DataFrame],
@@ -264,6 +280,7 @@ def render_section_page(
         view_df = filter_by_availability(view_df, filters.availability, _oos_links())
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
     # (شرائح الفلاتر النشطة تُعرض الآن داخل render_filter_bar نفسه)
+    reset_page_on_filter_change(key, filters)
 
     as_table = st.toggle("📋 عرض كجدول", key=f"{key}_table")
     page = int(st.session_state.get(f"{key}_page", 1))

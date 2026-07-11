@@ -35,6 +35,7 @@ from ui.components.product_card import parse_competitor_details
 from ui.components.status_badge import section_badge
 from ui.pages._section_page import (
     _build_ctrl_html,
+    reset_page_on_filter_change,
     section_dataframe,
     visible_dataframe,
 )
@@ -308,6 +309,7 @@ def render(
     view_df = apply_filters(df, filters)
     view_df = filter_by_criticality(view_df, filters.criticality)
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
+    reset_page_on_filter_change(key, filters)
 
     as_table = st.toggle("📋 عرض كجدول", key=f"{key}_table")
     page = int(st.session_state.get(f"{key}_page", 1))
