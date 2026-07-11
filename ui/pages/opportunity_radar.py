@@ -140,7 +140,8 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
         suggested = o.suggested_price
         is_stale = (o.stale_reason == "stale")
         c_name, c_appr, c_val, c_edit = st.columns([5, 1.9, 1.8, 1.3])
-        c_name.markdown(f"**{o.norm_name[:52]}**")
+        ellipsis = "…" if len(o.norm_name) > 52 else ""
+        c_name.markdown(f"**{o.norm_name[:52]}{ellipsis}**")
         prev = last.get(o.norm_name)
         if prev:
             c_name.caption(f"آخر قرار: {prev[0]} · {prev[1]:g} ر.س · {prev[2]}")
