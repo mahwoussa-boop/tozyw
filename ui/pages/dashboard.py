@@ -490,7 +490,7 @@ def _render_banner(state: AppState) -> None:
 
 
 def _render_quick_stats(state: AppState) -> None:
-    """إحصائيات سريعة: إجمالي المنتجات، فرص الربح، التهديدات، المفقودات."""
+    """إحصائيات سريعة: المنتجات المُقارنة سعرياً (أعلى+أقل+موافق)، لا كامل الكتالوج."""
     import streamlit as st
 
     stats = price_stats_summary(state.sections)
@@ -500,7 +500,7 @@ def _render_quick_stats(state: AppState) -> None:
     accent = "#818CF8"
     cards = ""
     items = [
-        ("📦 إجمالي المنتجات", stats["total_products"], "#818CF8"),
+        ("📦 منتجات تمت مقارنتها", stats["total_products"], "#818CF8"),
         ("🔴 منتجات بسعر أعلى", stats["raise_count"], "#EF4444"),
         ("🟢 منتجات بسعر أقل", stats["lower_count"], "#10B981"),
         ("💰 متوسط الفرق", f"{stats['avg_gap']:,.0f} ر.س", "#F59E0B"),
