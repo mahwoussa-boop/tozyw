@@ -2039,10 +2039,14 @@ class CompIndex:
 
             # ═══ Flankers Guard — مجموعات مترادفة (v31.10d) ═══
             c_n_low = name.lower() if name else ""
+            # v35: نقارن مطبَّعاً↔مطبَّعاً — o_n_low مطبَّع أصلاً بينما الاسم الخام
+            #      يحمل همزات تُفشل الكشف («اورا»⊂«اوراق» عندنا مقابل «أوراق»
+            #      الخام عند المنافس ⇒ رفض التوأم المطابق 100%)
+            c_flank_low = self.norm_names[idx].lower() if idx < len(self.norm_names) else c_n_low
             _flanker_mismatch = False
             for gi in range(len(_FLANKER_GROUPS)):
                 in_our = _group_in_text(gi, o_n_low)
-                in_comp = _group_in_text(gi, c_n_low)
+                in_comp = _group_in_text(gi, c_flank_low)
                 if in_our != in_comp:
                     _flanker_mismatch = True
                     break
@@ -2504,6 +2508,72 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
 #  مطابقة منتج واحد — مساعد للـ Real-Time Pipeline (Task 2.3)
 # ═══════════════════════════════════════════════════════
 
+def _our_brand_candidates(extracted: str, brand_from_row: str) -> list:
+    """v35: مفاتيح ماركة مرشّحة للبحث ماركة-أولاً — تُجرَّب كلها بلا تكرار.
+
+    اسم منتجنا قد لا يحمل الماركة، وعمود سلة «عربي | English» قد لا يكون في
+    KNOWN_BRANDS (روسيندو ماتيو…)، والمنافسون يخزّنون الماركة بصيغ متعددة
+    تنتج مفاتيح فهرسة متنافرة (مزدوجة/عربية/إنجليزية) — فنجرّب بالترتيب:
+    المستخرَجة ثم extract_brand(العمود) ثم العمود كاملاً ثم كل شطر حول «|».
+    التكرار يُزال بمفتاح الفهرسة النهائي normalize().lower() نفسه، فلا يُعاد
+    البحث الضبابي على نفس دلو الماركة مرتين.
+    """
+    cands: list = []
+    seen: set = set()
+
+    def _add(x):
+        x = (x or "").strip()
+        if not x:
+            return
+        k = normalize(x).lower()
+        if k and k not in seen:
+            seen.add(k)
+            cands.append(x)
+
+    _add(extracted)
+    bfr = (brand_from_row or "").strip()
+    if bfr:
+        _add(extract_brand(bfr))
+        _add(bfr)
+        for part in bfr.split("|"):
+            _add(part)
+    return cands
+
+
+def _brand_for_pline(product: str, extracted: str, brand_keys: list) -> str:
+    """v35: ماركة تجريد خطّ الإنتاج — عند غياب المستخرَجة نلتقط أول مفتاح
+    يظهر فعلاً في الاسم (extract_product_line تجرّد بالاستبدال النصّي فقط،
+    وإلا بقيت الماركة داخل خطّنا وسقط المرشح على بوّابة PLINE<60)."""
+    if extracted:
+        return extracted
+    pl = (product or "").lower()
+    pn = normalize(product or "")
+    for k in brand_keys:
+        kl = (k or "").lower()
+        kn = normalize(k or "")
+        if (kl and kl in pl) or (kn and kn in pn):
+            return k
+    return ""
+
+
+def _search_indices(indices: dict, our_n: str, brand_keys: list, size, ptype,
+                    gender, our_pline: str = "", top_n: int = 6, our_price=0) -> list:
+    """v35: يجمع مرشحي كل الفهارس عبر كل مفاتيح الماركة، ويزيل تكرار
+    (منافس، اسم) — الصف الواحد قد يصل من مفتاحين (المزدوج والمفرد)."""
+    out: list = []
+    seen: set = set()
+    for bk in (brand_keys or [""]):
+        for idx_obj in indices.values():
+            for c in idx_obj.search(our_n, bk, size, ptype, gender,
+                                    our_pline=our_pline, top_n=top_n,
+                                    our_price=our_price):
+                key = (c.get("competitor", ""), c.get("name", ""))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(c)
+    return out
+
+
 def match_single_product(
     product: str,
     our_price: float,
@@ -2543,15 +2613,15 @@ def match_single_product(
         Never returns None — always returns a complete result row.
     """
     our_n  = normalize(product)
-    our_pl = extract_product_line(product, brand)
+    # v35: جسر مفاتيح الماركة — الاسم قد لا يحمل الماركة وعمود سلة قد لا يُستخرَج
+    brand_keys = _our_brand_candidates(brand, display_brand)
+    our_pl = extract_product_line(product, _brand_for_pline(product, brand, brand_keys))
 
-    # Gather candidates from all competitor indices
-    all_cands: list = []
-    for idx_obj in indices.values():
-        all_cands.extend(
-            idx_obj.search(our_n, brand, size, ptype, gender,
-                           our_pline=our_pl, top_n=6, our_price=our_price)
-        )
+    # Gather candidates from all competitor indices (كل مفاتيح الماركة، بلا تكرار)
+    all_cands: list = _search_indices(
+        indices, our_n, brand_keys, size, ptype, gender,
+        our_pline=our_pl, top_n=6, our_price=our_price,
+    )
 
     if not all_cands:
         return _excluded_match_row(
@@ -2877,13 +2947,17 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         ptype   = extract_type(product)
         gender  = extract_gender(product)
         our_n   = normalize(product)
-        our_pl  = extract_product_line(product, brand)
+        # v35: جسر مفاتيح الماركة — extract_brand(الاسم) وحدها كانت تُسقط أي
+        #      منتج لا يحمل ماركة معروفة في اسمه إلى «مستبعد (لا يوجد تطابق)»
+        #      رغم امتلاء عمود «الماركة» في الكتالوج (3,606 حالة في لقطة 2026-07-11)
+        brand_keys = _our_brand_candidates(brand, brand_from_row)
+        our_pl  = extract_product_line(product, _brand_for_pline(product, brand, brand_keys))
 
-        # ── جمع المرشحين من كل الفهارس ──
-        all_cands = []
-        for idx_obj in indices.values():
-            all_cands.extend(idx_obj.search(our_n, brand, size, ptype, gender,
-                                            our_pline=our_pl, top_n=3, our_price=our_price))
+        # ── جمع المرشحين من كل الفهارس (كل مفاتيح الماركة، بلا تكرار) ──
+        all_cands = _search_indices(
+            indices, our_n, brand_keys, size, ptype, gender,
+            our_pline=our_pl, top_n=3, our_price=our_price,
+        )
 
         # v31.11b: تنقية all_cands — حذف المنتجات بخط إنتاج مختلف
         if our_pl and all_cands:

@@ -81,7 +81,7 @@ MISSING_MAX_PRICE: Final[float] = 15000.0
 MISSING_MIN_NAME_LEN: Final[int] = 8
 MISSING_MIN_SIZE_ML: Final[float] = 10.0
 MISSING_CACHE_VERSION: Final[str] = "F4v2"   # توقيع الكاش: F4v2|catalog_len|db_size
-PRICING_CACHE_VERSION: Final[str] = "P1v1"   # توقيع كاش التسعير: P1v1|catalog_len|db_size|use_ai
+PRICING_CACHE_VERSION: Final[str] = "P1v2"   # توقيع كاش التسعير: P1v2|catalog_len|db_size|use_ai — v2: جسر مفاتيح الماركة + مواءمة حارس الفلانكرز (إبطال نتائج v1 المستبعدة خطأً)
 
 # ════════════════════════════════════════════════════════════════════
 #  قواعد التصنيف (#PRESERVED_LOGIC — _split_results، app.py:472-489)
