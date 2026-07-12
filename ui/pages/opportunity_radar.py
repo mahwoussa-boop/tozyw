@@ -54,6 +54,31 @@ def _last_decisions() -> dict:
         return {}
 
 
+def _radar_badge_text(row: dict) -> str:
+    """سطر شارات الرادار من المفاتيح الإضافية للجسر (عرض فقط، نص عربي)."""
+    score = row.get("score") or 0.0
+    out = row.get("out_ratio") or 0.0
+    sug = row.get("السعر_المقترح")
+    sug_txt = f"{sug:g} ر.س" if isinstance(sug, (int, float)) else "—"
+    return f"🎯 درجة {score:.0%} · 📉 نفاد {out:.0%} · 💡 مقترح {sug_txt}"
+
+
+def _render_opportunity_cards(st: Any, opps: list) -> None:
+    """يعرض الفرص كبطاقات عبر الجسر + المكوّن — تطويق **مستقل لكل صف**. عرض فقط.
+
+    فشل صفٍّ واحد ⇒ سطر بديل بسيط له وحده (لا انهيار القسم ولا الصفحة).
+    """
+    from services.opportunity_service import opportunity_to_card_row
+    from ui.components.comparison_card import render_missing_card
+    for o in opps:
+        try:
+            row = opportunity_to_card_row(o)
+            render_missing_card(row)
+            st.caption(_radar_badge_text(row))
+        except Exception:
+            st.caption(f"⚠️ تعذّر عرض بطاقة: {getattr(o, 'norm_name', '')[:52]}")
+
+
 def render(state: Any = None, store: Any = None, container: Any = None) -> None:
     """يعرض "رادار الفرص" (قراءة فقط). التوقيع يطابق نوع ``PAGES`` في app.py."""
     import pandas as pd
@@ -124,6 +149,11 @@ def render(state: Any = None, store: Any = None, container: Any = None) -> None:
         for o in opps
     ])
     st.dataframe(df, hide_index=True, width="stretch")
+
+    # ── عرض اختياري كبطاقات (كسول: يُبنى فقط عند التفعيل) — الجدول يبقى الافتراضي ──
+    if st.toggle("🃏 عرض كبطاقات", key="opp_cards",
+                 help="يعرض نفس الفرص كبطاقات بصرية أسفل الجدول (شارات: درجة · نفاد · مقترح)."):
+        _render_opportunity_cards(st, opps)
 
     # ── اعتماد الأسعار: يكتب سطراً إلحاقيّاً في price_history فقط (لا إرسال) ──
     st.divider()
