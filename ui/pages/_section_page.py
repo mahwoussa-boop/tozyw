@@ -276,9 +276,6 @@ def render_section_page(
             st.info("لا منتجات في هذا القسم")
         return
 
-    # ── شريط التحكم اللاصق (إحصائيات + شفافية — HTML مدمج زجاجي) ──
-    st.markdown(_build_ctrl_html(df, state, section), unsafe_allow_html=True)
-
     # ── فلاتر مدمجة أفقياً (بحث + ماركة + جنس في صف، متقدم في popover) ──
     filters = render_filter_bar(df, key)
     view_df = apply_filters(df, filters)
@@ -286,6 +283,9 @@ def render_section_page(
     if filters.availability != "الكل":  # فلتر التوفّر (نفذت/متوفر) عبر روابط المنافسين
         from ui.components.comparison_card import _oos_links
         view_df = filter_by_availability(view_df, filters.availability, _oos_links())
+    # ── شريط التحكم اللاصق (إحصائيات + شفافية) — بعد الفلاتر ليتفاعل معها ──
+    # view_df لا visible_df: يُبقي صفوف المخفي/المعالَج داخل الحساب وإلا صفر عدّاد الشفافية دائماً.
+    st.markdown(_build_ctrl_html(view_df, state, section), unsafe_allow_html=True)
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
     # (شرائح الفلاتر النشطة تُعرض الآن داخل render_filter_bar نفسه)
     reset_page_on_filter_change(key, filters)
