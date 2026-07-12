@@ -66,6 +66,9 @@ class Opportunity:
     last_seen: Optional[str] = None       # MAX(updated_at) للمجموعة — يغذّي عمود «آخر تحديث»
     data_age_days: Optional[float] = None # قِدَم البيانات بالأيام (julianday الآن − آخر تحديث)
     stale_reason: Optional[str] = None    # "stale" إن حُجب الاقتراح للقِدَم، وإلا None
+    image_url: Optional[str] = None       # عرض فقط: ممثّل صورة المنتج عند المنافسين
+    size: Optional[str] = None            # عرض فقط: حجم/سعة العبوة إن توفّرت
+    product_url: Optional[str] = None     # عرض فقط: رابط صفحة المنتج عند منافس
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -173,6 +176,9 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
             last_seen=r.get("last_seen"),
             data_age_days=(float(_age) if _age is not None else None),
             stale_reason=_stale,
+            image_url=r.get("image_url"),
+            size=r.get("size"),
+            product_url=r.get("product_url"),
             score=score_row(r, max_store_count),
         )
         out.append(opp)
