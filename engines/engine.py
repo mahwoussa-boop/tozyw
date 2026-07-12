@@ -2866,6 +2866,17 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                                         last_score=float(best.get("score") or 0))
                 if rr is not None:
                     results.append(rr)
+                else:
+                    # v37: تناظر مع مسار ≥85 — لا نُسقط منتجنا صامتاً إن أعاد _row
+                    #      قيمة None؛ نحفظه صفّاً مستبعداً مرئياً (يغلق التوازن).
+                    audit_stats["dropped_none"] = audit_stats.get("dropped_none", 0) + 1
+                    results.append(_excluded_match_row(
+                        it.get("product", ""), it.get("our_price", 0.0), it.get("our_id", ""),
+                        it.get("brand", ""), it.get("size", 0), it.get("ptype", ""), it.get("gender", ""),
+                        our_img=it.get("our_img", ""), our_url=it.get("our_url", ""),
+                        no=it.get("our_no", ""),
+                        score=0.0, مصدر_المطابقة="row_returned_none",
+                    ))
             except Exception as _flush_exc:
                 # Phase 0: never drop silently. Record an error row in the
                 # ledger so the invariant still balances and the run report
@@ -2880,6 +2891,20 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                 _lg.getLogger("engines.engine").error(
                     "flush row error (comp_id=%s): %s", _cid, _flush_exc,
                 )
+                # v37: احفظ منتجنا كصفّ مستبعد بدل إسقاطه صامتاً — الاعتماد على
+                #      recover_uncovered_catalog وحده يفقد التوائم (يُزيل تكرار
+                #      الأسماء)، فنغلق الثغرة عند المصدر داخل المحرّك.
+                try:
+                    audit_stats["dropped_flush_error"] = audit_stats.get("dropped_flush_error", 0) + 1
+                    results.append(_excluded_match_row(
+                        it.get("product", ""), it.get("our_price", 0.0), it.get("our_id", ""),
+                        it.get("brand", ""), it.get("size", 0), it.get("ptype", ""), it.get("gender", ""),
+                        our_img=it.get("our_img", ""), our_url=it.get("our_url", ""),
+                        no=it.get("our_no", ""),
+                        score=0.0, مصدر_المطابقة="flush_row_error",
+                    ))
+                except Exception:
+                    pass
                 continue
         pending.clear()
         # ✅ إصلاح #2: حذف time.sleep(0.5) — مخالف لقواعد Streamlit Main Thread
