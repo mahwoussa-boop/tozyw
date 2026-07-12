@@ -184,7 +184,8 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
 _AGG_SQL = """
 WITH base AS (
     SELECT LOWER(TRIM(norm_name)) AS nn,
-           competitor, price, availability, rating_avg, rating_count, updated_at
+           competitor, price, availability, rating_avg, rating_count, updated_at,
+           image_url, size, product_url
     FROM competitor_products_store
     WHERE norm_name IS NOT NULL AND TRIM(norm_name) <> ''
 ),
@@ -213,6 +214,10 @@ agg AS (
            MIN(CASE WHEN price > 0 AND availability = 1 THEN price END) AS instock_price_min,
            AVG(rating_avg)   AS rating_avg,   -- AVG يتجاهل NULL تلقائياً
            SUM(rating_count) AS rating_count,
+           -- عرض فقط: ممثّل غير فارغ للصورة/الحجم/الرابط (تجميع بسيط، بلا استعلام مرتبط)
+           MAX(NULLIF(image_url, ''))   AS image_url,
+           MAX(NULLIF(size, ''))        AS size,
+           MAX(NULLIF(product_url, '')) AS product_url,
            -- طزاجة البيانات: أحدث تحديث كشط للمجموعة + قِدَمه بالأيام (حارس الطزاجة)
            MAX(updated_at)   AS last_seen,
            julianday('now') - julianday(MAX(updated_at)) AS data_age_days
@@ -230,6 +235,9 @@ SELECT a.nn                                        AS norm_name,
        a.rating_count                              AS rating_count,
        a.last_seen                                 AS last_seen,
        a.data_age_days                             AS data_age_days,
+       a.image_url                                 AS image_url,
+       a.size                                      AS size,
+       a.product_url                               AS product_url,
        CASE WHEN EXISTS (
            SELECT 1 FROM our_catalog o
            WHERE LOWER(TRIM(o.norm_name)) = a.nn

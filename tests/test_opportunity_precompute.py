@@ -13,7 +13,8 @@ from services.opportunity_service import (
 
 _CPS = """CREATE TABLE competitor_products_store (
     competitor TEXT, norm_name TEXT, price REAL, availability INTEGER,
-    rating_avg REAL, rating_count INTEGER, updated_at TEXT
+    rating_avg REAL, rating_count INTEGER, updated_at TEXT,
+    image_url TEXT, size TEXT, product_url TEXT
 )"""
 
 
@@ -29,7 +30,10 @@ def _make_db(path):
         ("s1", "عطر b", 50.0, 1, 3.0, 2, now),
         ("s2", "عطر b", 55.0, 1, 3.5, 3, now),  # متجران ⇒ يعبر عتبة ≥2
     ]
-    conn.executemany("INSERT INTO competitor_products_store VALUES (?,?,?,?,?,?,?)", rows)
+    conn.executemany(
+        "INSERT INTO competitor_products_store "
+        "(competitor, norm_name, price, availability, rating_avg, rating_count, updated_at) "
+        "VALUES (?,?,?,?,?,?,?)", rows)
     conn.execute("INSERT INTO our_catalog VALUES ('عطر b')")
     conn.commit()
     conn.close()
