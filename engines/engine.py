@@ -2922,24 +2922,10 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                 progress_callback((i + 1) / total, results)
             continue
 
-        # v31.6: التستر والعينات لم تعد تُسقط — تُقارن مع نظيراتها
-        _product_class = classify_product(product)
-
-        # v31.11b: المجموعات والطقم لا تُقارن مع عطور فردية — تُستبعد مباشرة
-        _is_our_set = any(w in product.lower() for w in ('مجموعة','مجموعه','طقم'))
-        if _is_our_set or _product_class == 'set':
-            audit_stats["excluded_sets"] += 1
-            results.append(_excluded_match_row(
-                product, 0.0, _pid(row, our_id_col), "", extract_size(product), "", "",
-                our_img=_cell_clean(row, our_img_col),
-                our_url=_cell_clean(row, our_url_col),
-                no=our_no,
-                score=0, مصدر_المطابقة="excluded_set_product",
-            ))
-            if progress_callback:
-                progress_callback((i + 1) / total, results)
-            continue
-
+        # v36: المجموعات/الأطقم لم تعد تُستبعَد قبل المطابقة — تمرّ إلى المطابقة
+        #      ويحرسها داخل search() فلتر التصنيف (_NONPERF) + حارس المجموعة
+        #      المتناظر: مجموعة↔مجموعة تُطابَق، ومجموعة↔عطر فردي تبقى مرفوضة.
+        #      (كان استبعاداً أعمى يُسقط كل مجموعاتنا، منها ~97 لها توأم مطابق.)
         size_ml = extract_size(product)
         if size_ml > 0 and size_ml < 2:
             # أقل من 2ml فقط — عينات صغيرة جداً
