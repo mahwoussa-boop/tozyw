@@ -186,6 +186,36 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     return out
 
 
+def opportunity_to_card_row(o: Opportunity) -> dict[str, Any]:
+    """يحوّل فرصةً إلى صفّ أعمدة ``build_missing_card_html`` (عرض أمين، دالة نقيّة).
+
+    تجميعٌ عبر متاجر ⇒ لا متجر/ماركة مفردة (فارغة آمنة). السعر = أقلّ سعرٍ *متوفّر*
+    وإلا أدنى سعر. حقول قيمة الرادار (score/out_ratio/data_age_days) تُضاف كمفاتيح
+    إضافية تتجاهلها البطاقة وتعرضها الخطوة 3 كشارات. بلا Streamlit ولا قاعدة.
+    """
+    price = o.instock_price_min if o.instock_price_min is not None else o.price_min
+    return {
+        # ── أعمدة البطاقة (missing_df) ──
+        "منتج_المنافس": o.norm_name or "",
+        "صورة_المنافس": o.image_url,            # قد تكون None — المكوّن يتحمّلها
+        "سعر_المنافس": price,                    # instock وإلا price_min
+        "السعر_المقترح": o.suggested_price,
+        "رابط_المنافس": o.product_url or "",     # فارغ ⇒ المكوّن يولّد رابط بحث
+        "المنافس": f"{o.store_count} متجر",       # لا متجر مفرد في التجميع
+        "عدد_المنافسين": o.store_count,
+        "الماركة": "",                           # لا ماركة مفردة
+        "مستوى_الثقة": "",
+        "منتج_مطابق_محتمل": "",
+        "هو_تستر": "",
+        "المنافسون": "",
+        "ownership": "",
+        # ── حقول قيمة الرادار (شارات الخطوة 3؛ تتجاهلها البطاقة) ──
+        "score": o.score,
+        "out_ratio": o.out_ratio,
+        "data_age_days": o.data_age_days,
+    }
+
+
 # ── الطبقة النجسة: جلب التجميع بـSQL واحد كفؤ (mode=ro، بلا حلقات فوق 175k) ──
 _AGG_SQL = """
 WITH base AS (
