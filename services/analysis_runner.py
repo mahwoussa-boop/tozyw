@@ -1,13 +1,23 @@
 """services/analysis_runner.py — مشغّل التحليل الخلفي المحصّن ضد الانقطاع.
 
-الجذر الذي يعالجه: التحليل كان يعمل داخل دورة عرض Streamlit، فأي ضغطة زر أو
-تحديث صفحة أثناء الدقائق الطويلة كان يفصل النتائج عن الحفظ (حادثة 2026-07-12:
-ضياع عرض تحليل ~110 دقيقة). هنا يعمل التحليل في خيط خادمٍ مستقل عن الجلسة:
-- لا يتأثر بأي تفاعل متصفح (rerun/refresh/إغلاق تبويب).
+الجذر الذي يعالجه (نسختان من الحادثة نفسها، 2026-07-12):
+1) التحليل كان يعمل داخل دورة عرض Streamlit، فأي ضغطة زر/تحديث صفحة أثناء
+   الدقائق الطويلة كان يفصل النتائج عن الحفظ (ضياع عرض تحليل ~110 دقيقة).
+2) الإصلاح الأول (خيط داخل نفس عملية الخادم) أزال هذا لكنه أبقى مشكلة أعمق:
+   خيط Python يتشارك الـGIL مع خادم الويب — عمل كثيف لساعات خنق قدرة
+   Streamlit على الرد فظهر "Connection timed out" رغم أن كل شيء يعمل فعلياً.
+
+الإصلاح الصحيح هنا: التحليل يعمل في **عملية نظام تشغيل منفصلة تماماً**
+(``subprocess.Popen`` معزولة) لا خيط — فلا GIL مشترك مع الخادم مهما طال
+الحساب، ولا يتأثر حتى بإعادة تشغيل خادم Streamlit نفسه. بروتوكول التتبع
+يبقى ملفياً كما هو (``data/analysis_progress.json``) — هذا ما يجعل التبديل
+من خيط إلى عملية منفصلة تغييراً داخلياً بحتاً لا يمس الواجهة.
+
+- لا يتأثر بأي تفاعل متصفح (rerun/refresh/إغلاق تبويب) ولا بإعادة تشغيل الخادم.
 - يكتب تقدّمه في ملف ذرّي تقرأه الواجهة (``data/analysis_progress.json``).
 - يحفظ النتائج بنفسه عبر ``AppState.persist_results`` (كتابة ذرّية) مع دمج
   حقول الجلسة المحفوظة (hidden_products/processed_*) كي لا يمحوها — #DATA_CONSERVATION.
-- قفل مزدوج (خيطي + ملف heartbeat) يمنع تحليلين متوازيين.
+- قفل مزدوج (ملف heartbeat + مرجع العملية) يمنع تحليلين متوازيين.
 
 تدهور رشيق: فشل هذا المشغّل لا يمس المسار المتزامن القديم في dashboard —
 الواجهة ترتد إليه تلقائياً. لا يستورد Streamlit إطلاقاً (يعمل headless).
@@ -19,23 +29,33 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 from typing import Any, Optional
 
-from conf.constants import DATA_DIR
+from conf.constants import DATA_DIR, PROJECT_ROOT
 
 logger = logging.getLogger("analysis_runner")
 
 # قابلة للحقن في الاختبارات (monkeypatch على مستوى الوحدة)
 _PROGRESS_PATH = DATA_DIR / "analysis_progress.json"
 _UPLOADS_DIR = DATA_DIR / "uploads"
+_LOGS_DIR = DATA_DIR / "logs"
 _HEARTBEAT_SEC = 20          # نبض الخيط أثناء المراحل الطويلة
-_STALE_SEC = 180             # نبض أقدم من هذا ⇒ الخيط ميت (يسمح بإعادة تشغيل)
+_STALE_SEC = 180             # نبض أقدم من هذا ⇒ العملية ميتة (يسمح بإعادة تشغيل)
 _DEFAULT_ESTIMATE_SEC = 3000 # تقدير أول تشغيل بارد (~50 دقيقة)؛ يُستبدل بمدة آخر تشغيل
 
 _thread_lock = threading.Lock()
-_active_thread: Optional[threading.Thread] = None
+_active_process: Optional[subprocess.Popen] = None
+
+
+def _spawn_flags() -> int:
+    """أعلام إطلاق تمنع نافذة طرفية منبثقة على ويندوز؛ بلا تأثير على غير ويندوز."""
+    if sys.platform.startswith("win"):
+        return subprocess.CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0)
+    return 0
 
 # أسماء المراحل للواجهة (عربية جاهزة للعرض)
 PHASE_LABELS = {
@@ -96,18 +116,20 @@ def elapsed_and_estimate(p: dict[str, Any]) -> tuple[float, float]:
 # ─────────────────────────── الإطلاق ───────────────────────────
 
 def start_background_analysis(file_bytes: bytes, filename: str) -> tuple[bool, str]:
-    """يحفظ نسخة الملف المرفوع ويطلق التحليل في خيط خلفي محصّن.
+    """يحفظ نسخة الملف المرفوع ويطلق التحليل في عملية نظام تشغيل منفصلة تماماً.
 
+    عملية منفصلة (لا خيط) كي لا يتشارك حسابٌ طويل الـGIL مع خادم الويب مهما
+    طال — هذا تحديداً ما سبّب تجمّد الخادم (Connection timed out) عبر خيط سابق.
     يعيد (نجح؟، رسالة عربية للمالك). الرفض الوحيد: تحليل آخر حي فعلاً.
     """
-    global _active_thread
+    global _active_process
     with _thread_lock:
         if is_running():
             return False, "يوجد تحليل يعمل الآن — انتظر اكتماله (شريط التقدم أدناه)."
-        if _active_thread is not None and _active_thread.is_alive():
+        if _active_process is not None and _active_process.poll() is None:
             return False, "يوجد تحليل يعمل الآن في هذا الخادم — انتظر اكتماله."
 
-        # نسخة قرصية من الرفع: تعيد التشغيل بلا إعادة رفع، وتحرر الخيط من كائن الجلسة
+        # نسخة قرصية من الرفع: تعيد التشغيل بلا إعادة رفع، وتحرر العملية الابنة من كائن الجلسة
         os.makedirs(_UPLOADS_DIR, exist_ok=True)
         safe_ext = os.path.splitext(filename or "")[1].lower() or ".xlsx"
         upload_path = str(_UPLOADS_DIR / f"last_catalog{safe_ext}")
@@ -121,27 +143,55 @@ def start_background_analysis(file_bytes: bytes, filename: str) -> tuple[bool, s
 
         run_id = f"run_{int(time.time())}"
         prev = read_progress() or {}
-        estimate = float(prev.get("duration_sec") or 0) or _DEFAULT_ESTIMATE_SEC
-        _write_progress({
-            "run_id": run_id,
-            "running": True,
-            "done": False,
-            "error": None,
-            "phase": "loading_catalog",
-            "filename": filename,
-            "upload_path": upload_path,
-            "started_at": time.time(),
-            "estimate_sec": estimate,
-            "summary": None,
-        })
-        _active_thread = threading.Thread(
-            target=_analysis_job,
-            args=(upload_path, filename, run_id),
-            name="mahwous-analysis",
-            daemon=True,
-        )
-        _active_thread.start()
-        return True, "انطلق التحليل في الخلفية — مقاوم لتحديث الصفحة وإغلاق التبويب."
+        # تقدير المدة من آخر تشغيل *بارد* حصراً (لا كاش) — تشغيل سريع بكاش لا
+        # يصلح تقديراً لتشغيل بارد لاحق (هذا بالضبط ما أنتج "~2 دقيقة متوقعة"
+        # الخاطئة أثناء تشغيل بارد استغرق ساعات فعلياً).
+        estimate = float(prev.get("cold_duration_sec") or 0) or _DEFAULT_ESTIMATE_SEC
+        # تصفير صريحة لحقول التشغيل السابق (finished_at/summary/…) كي لا تتسرّب
+        # قيم قديمة إلى سجل التشغيل الجديد عبر دمج _write_progress.
+        os.makedirs(os.path.dirname(_PROGRESS_PATH), exist_ok=True)
+        try:
+            tmp = f"{_PROGRESS_PATH}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "run_id": run_id,
+                    "running": True,
+                    "done": False,
+                    "error": None,
+                    "phase": "loading_catalog",
+                    "filename": filename,
+                    "upload_path": upload_path,
+                    "started_at": time.time(),
+                    "updated_at": time.time(),
+                    "estimate_sec": estimate,
+                    "cold_duration_sec": prev.get("cold_duration_sec"),
+                    "summary": None,
+                }, fh, ensure_ascii=False)
+            os.replace(tmp, _PROGRESS_PATH)
+        except Exception:
+            logger.exception("تعذّرت كتابة ملف التقدم عند بدء التشغيل")
+
+        os.makedirs(_LOGS_DIR, exist_ok=True)
+        log_path = _LOGS_DIR / f"analysis_child_{run_id}.log"
+        argv = [
+            sys.executable, "-m", "services.analysis_runner",
+            "--child", upload_path, filename, run_id,
+        ]
+        try:
+            with open(log_path, "wb") as log_fh:
+                _active_process = subprocess.Popen(
+                    argv,
+                    cwd=str(PROJECT_ROOT),
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=_spawn_flags(),
+                    close_fds=True,
+                )
+        except Exception as exc:
+            _write_progress({"running": False, "done": True, "error": f"تعذّر إطلاق العملية: {exc}"})
+            return False, f"تعذّر إطلاق عملية التحليل: {exc}"
+        return True, "انطلق التحليل في عملية منفصلة — مقاوم لتحديث الصفحة وإغلاق التبويب وحتى إعادة تشغيل الخادم."
 
 
 # ─────────────────────────── جسم التحليل (بلا Streamlit) ───────────────────────────
@@ -222,15 +272,21 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             "cached_pricing": bool(astats.get("cached", False)),
             "snapshot_saved": snapshot_saved,
         }
-        _write_progress({
+        total_dur = round(time.time() - t_start, 1)
+        final_fields: dict[str, Any] = {
             "running": False,
             "done": True,
             "error": None,
             "phase": "done",
-            "duration_sec": round(time.time() - t_start, 1),
+            "duration_sec": total_dur,
             "finished_at": time.time(),
             "summary": summary,
-        })
+        }
+        # تقدير التشغيل القادم يُبنى من تشغيل *بارد* فقط — تشغيل مخدوم بالكاش
+        # لا يمثّل زمن مطابقة حقيقي (هذا الفرق تحديداً كان سبب ETA خاطئ سابقاً).
+        if not summary["cached_pricing"]:
+            final_fields["cold_duration_sec"] = total_dur
+        _write_progress(final_fields)
         logger.info("اكتمل التحليل الخلفي %s في %.1f ثانية (حفظ اللقطة=%s)",
                     run_id, time.time() - t_start, snapshot_saved)
     except Exception as exc:
@@ -249,27 +305,41 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
 # ─────────────────────────── تشغيل يدوي/أتمتة ───────────────────────────
 
 def run_sync_from_path(path: str, filename: Optional[str] = None) -> dict[str, Any]:
-    """يشغّل التحليل متزامناً من ملف على القرص (طوارئ/أتمتة) ويعيد ملف التقدم النهائي."""
+    """يشغّل التحليل متزامناً من ملف على القرص (طوارئ/أتمتة/تشغيل يدوي) ويعيد ملف التقدم النهائي.
+
+    يهيّئ ملف التقدم بنفسه (خلافاً لوضع ``--child`` حيث الأب هيّأه مسبقاً).
+    """
     name = filename or os.path.basename(path)
     run_id = f"cli_{int(time.time())}"
+    prev = read_progress() or {}
     _write_progress({
         "run_id": run_id, "running": True, "done": False, "error": None,
         "phase": "loading_catalog", "filename": name, "upload_path": path,
         "started_at": time.time(),
-        "estimate_sec": (read_progress() or {}).get("duration_sec") or _DEFAULT_ESTIMATE_SEC,
+        "estimate_sec": float(prev.get("cold_duration_sec") or 0) or _DEFAULT_ESTIMATE_SEC,
         "summary": None,
     })
     _analysis_job(path, name, run_id)
     return read_progress() or {}
 
 
-if __name__ == "__main__":  # pragma: no cover — مدخل طوارئ يدوي
-    import sys
-    if len(sys.argv) < 2:
-        raise SystemExit("usage: python -m services.analysis_runner <catalog.xlsx>")
-    final = run_sync_from_path(sys.argv[1])
-    try:
-        print(json.dumps(final.get("summary") or {"error": final.get("error")},
-                         ensure_ascii=False, indent=2))
-    except Exception:
-        print("done. error=", final.get("error"))
+if __name__ == "__main__":  # pragma: no cover — مدخل طوارئ يدوي/عملية ابنة
+    argv = sys.argv[1:]
+    if argv and argv[0] == "--child":
+        # أُطلقت من start_background_analysis — الأب هيّأ ملف التقدم مسبقاً؛
+        # لا نعيد كتابته هنا كي لا نفقد started_at/estimate_sec الحقيقيَّين.
+        if len(argv) != 4:
+            raise SystemExit(
+                "usage: python -m services.analysis_runner --child <path> <filename> <run_id>",
+            )
+        _, child_path, child_name, child_run_id = argv
+        _analysis_job(child_path, child_name, child_run_id)
+    else:
+        if not argv:
+            raise SystemExit("usage: python -m services.analysis_runner <catalog.xlsx>")
+        final = run_sync_from_path(argv[0])
+        try:
+            print(json.dumps(final.get("summary") or {"error": final.get("error")},
+                             ensure_ascii=False, indent=2))
+        except Exception:
+            print("done. error=", final.get("error"))
