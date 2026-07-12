@@ -166,9 +166,17 @@ def _render_view(st: Any, view_items: pd.DataFrame, state: AppState,
         return
     accent = section_accent(section.value)
     show_price_action = section in _PRICE_ACTION_SECTIONS
+    is_excluded = section is SectionType.EXCLUDED
     from services.top_competitor_service import badge_html_for_name
     from services.store_profile_service import store_badge_for_name
     for _, row in view_items.iterrows():
+        if is_excluded:
+            # القسم المستبعد لا تطابق فيه — الفرق معروض لكنه ليس مقارنة حقيقية.
+            st.markdown(
+                '<div style="color:#F59E0B;font-size:.8rem;font-weight:600;'
+                'margin:2px 0">⚠️ غير مطابق — للعرض فقط، ليست مقارنة حقيقية</div>',
+                unsafe_allow_html=True,
+            )
         render_row_arena(row, accent=accent)
         # وسما التقييم (⭐ المنتج بالسوق بارز بالنجوم · 🏪 المتجر) — عرض فقط، فارغ آمن.
         _rate_html = badge_html_for_name(str(row.get("منتج_المنافس") or "")) if hasattr(row, "get") else ""
