@@ -321,7 +321,7 @@ def latest_data_age_days(db_path: Optional[str] = None) -> Optional[float]:
 
 
 def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
-    """يعيد بناء opportunity_scores (كاش مشتق) وقت الكشط؛ DELETE+INSERT ذرّي؛ خطأ⇒0."""
+    """يعيد بناء opportunity_scores (كاش مشتق) وقت الكشط؛ DROP+CREATE+INSERT ذرّي؛ خطأ⇒0."""
     from utils.data_paths import get_data_db_path
     db_path = db_path or get_data_db_path("pricing_v18.db")
     sf = [f.name for f in fields(Opportunity)]
@@ -331,12 +331,16 @@ def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
         ts = datetime.now(timezone.utc).isoformat()
         conn = sqlite3.connect(db_path)
         try:
-            conn.execute(f"CREATE TABLE IF NOT EXISTS opportunity_scores ({cols})")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_nn ON opportunity_scores(norm_name)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_score ON opportunity_scores(score)")
             rows = [[getattr(o, c) for c in sf] + [ts] for o in ranked]
+            # تبديل مخطّط ذرّي: DROP+CREATE+فهرسة+إدراج داخل معاملة واحدة صريحة (BEGIN)
+            # يضمن الأعمدة الجديدة على جدول قائم؛ فشل ⇒ تراجع كامل فيبقى الكاش القديم سليماً.
+            # BEGIN صريح ضروري: على py3.14 لا تنضمّ DDL للمعاملة ضمنياً فتُفقَد الذرّية.
             with conn:
-                conn.execute("DELETE FROM opportunity_scores")
+                conn.execute("BEGIN")
+                conn.execute("DROP TABLE IF EXISTS opportunity_scores")
+                conn.execute(f"CREATE TABLE opportunity_scores ({cols})")
+                conn.execute("CREATE INDEX idx_oppscore_nn ON opportunity_scores(norm_name)")
+                conn.execute("CREATE INDEX idx_oppscore_score ON opportunity_scores(score)")
                 conn.executemany(f"INSERT INTO opportunity_scores ({cols}) VALUES ({ph})", rows)
             return len(ranked)
         finally:
