@@ -61,13 +61,13 @@ def has_outlier_competitor_price(row: Any) -> bool:
     """هل أحد أسعار منافسي هذا المنتج شاذ إحصائياً؟ (خالص)
 
     يمرّر أسعار منافسي الصف نفسه إلى ``detect_price_outliers``
-    (z-score > 3) — تنبيه بصري فقط، القرار يبقى للمستخدم.
+    (z-score > 2) — تنبيه بصري فقط، القرار يبقى للمستخدم.
     """
     prices = [d["price"] for d in parse_competitor_details(row) if d.get("price")]
     if len(prices) < 3:
         return False
     mini_df = pd.DataFrame({"السعر": prices})
-    return bool(_outlier_scorer.detect_price_outliers(mini_df))
+    return bool(_outlier_scorer.detect_price_outliers(mini_df, z_threshold=2.0))
 
 
 def decide_target_section(row: Any) -> str:
