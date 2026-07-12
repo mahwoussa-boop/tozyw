@@ -1738,6 +1738,25 @@ def _group_in_text(group_idx, text):
 
 
 # ═══════════════════════════════════════════════════════
+#  v36: كشف «مجموعة/طقم» متّسق مع normalize (طرفان متناظران)
+#  normalize يحوّل «مجموعة»→«مgوعه»، فكشفها على النص المطبَّع بكلمات خام يفشل
+#  على جهتنا (المطبَّعة) بينما ينجح على المنافس (الخام) ⇒ رفض مجموعة↔مجموعة خطأً.
+#  الحل: نطبّع الكلمات المفتاحية مرة واحدة ونقارنها على النص المطبَّع للطرفين.
+# ═══════════════════════════════════════════════════════
+_SET_KW_NORM = tuple(dict.fromkeys(
+    normalize(w).lower() for w in ('مجموعة', 'مجموعه', 'طقم', 'gift set', 'gift box')
+))
+
+
+def _is_set_norm(norm_text: str) -> bool:
+    """True إذا كان النص (المطبَّع مسبقاً) مجموعة/طقم — كشف صامد أمام normalize."""
+    if not norm_text:
+        return False
+    nl = norm_text.lower()
+    return any(k in nl for k in _SET_KW_NORM)
+
+
+# ═══════════════════════════════════════════════════════
 #  الكلاس الجديد: Pre-normalized Competitor Index
 #  يُبنى مرة واحدة لكل ملف منافس ← يسرّع الـ matching 5x
 # ═══════════════════════════════════════════════════════
@@ -1890,6 +1909,11 @@ class CompIndex:
         # ⚡ v31.8: pre-compute per-search constants
         our_pnums = _extract_product_numbers(our_norm) if our_norm else set()
         o_n_low = our_norm.lower() if our_norm else ""
+        # v36: كشف مجموعة ثابت للبحث كله — normalize يشوّه «مجموعة» فيُخطئ classify
+        #      ويُرجع 'retail' لمجموعاتنا؛ نثبّتها 'set' لتناظر فلتر التصنيف مع المنافس.
+        _our_is_set = _is_set_norm(o_n_low)
+        if _our_is_set:
+            our_class = 'set'
 
         for _, fast_score, vi in fast:
             if fast_score < 45: continue
@@ -1930,9 +1954,10 @@ class CompIndex:
                     continue
                 if (our_class == 'tester') != (c_class == 'tester'):
                     continue
-            # v31.11: حارس المجموعات/الطقم — لا نطابق مجموعة مع عطر فردي أبداً
-            _our_is_set = any(w in o_n_low for w in ('مجموعة','مجموعه','طقم','gift set','gift box'))
-            _comp_is_set = any(w in (name.lower() if name else '') for w in ('مجموعة','مجموعه','طقم','gift set','gift box'))
+            # v36: حارس المجموعات/الطقم — لا نطابق مجموعة مع عطر فردي أبداً.
+            #      مقارنة متناظرة على النص المطبَّع للطرفين (كانت جهتنا مطبَّعة
+            #      والمنافس خام ⇒ رفض مجموعة↔مجموعة الشرعي). set↔set يمرّ الآن.
+            _comp_is_set = _is_set_norm(self.norm_names[idx] if idx < len(self.norm_names) else "")
             if _our_is_set != _comp_is_set:
                 continue
             # حتى لو تطابق التصنيف، احرس أسماء المنتجات غير العطرية صراحةً في اسم المنافس
