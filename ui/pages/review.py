@@ -301,13 +301,13 @@ def render(
             st.info("لا منتجات في هذا القسم")
         return
 
-    # ── شريط التحكم اللاصق ──
-    st.markdown(_build_ctrl_html(df, state, section), unsafe_allow_html=True)
-
     # ── فلاتر ──
     filters = render_filter_bar(df, key)
     view_df = apply_filters(df, filters)
     view_df = filter_by_criticality(view_df, filters.criticality)
+    # ── شريط التحكم اللاصق (إحصائيات + شفافية) — بعد الفلاتر ليتفاعل معها ──
+    # view_df لا visible_df: يُبقي صفوف المخفي/المعالَج داخل الحساب وإلا صفر عدّاد الشفافية دائماً.
+    st.markdown(_build_ctrl_html(view_df, state, section), unsafe_allow_html=True)
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
     reset_page_on_filter_change(key, filters)
 
