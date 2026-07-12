@@ -79,9 +79,11 @@ def rebuild_top_competitor(db_path: Optional[str] = None) -> int:
                 )
                 for r in rows
             ]
-            # DROP+CREATE+INSERT داخل معاملة واحدة: تبديل مخطّط آمن (فشل ⇒ تراجع كامل
-            # فيبقى الجدول القديم سليماً؛ DDL في SQLite تراجُعيّ).
+            # تبديل مخطّط ذرّي: DROP+CREATE+فهرسة+إدراج داخل معاملة واحدة صريحة (BEGIN)؛
+            # فشل ⇒ تراجع كامل فيبقى الجدول القديم سليماً.
+            # BEGIN صريح ضروري: على py3.14 لا تنضمّ DDL للمعاملة ضمنياً فتُفقَد الذرّية.
             with conn:
+                conn.execute("BEGIN")
                 conn.execute(f"DROP TABLE IF EXISTS {_TABLE}")
                 conn.execute(
                     f"CREATE TABLE {_TABLE} ("
