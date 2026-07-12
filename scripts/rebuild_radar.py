@@ -9,9 +9,9 @@
 
 آمن تماماً:
   • يقرأ فقط من ``competitor_products_store`` (المصدر) ويكتب الكاش المشتق فقط.
-  • ``rebuild_opportunity_scores`` **ذرّي**: DELETE+INSERT داخل معاملة واحدة —
-    أي فشل ⇒ تراجع كامل ⇒ الكاش القديم يبقى سليماً (لا حالة نصفية). لا يمسّ
-    أي سجلّ/أرشيف/سعر/إرسال.
+  • ``rebuild_opportunity_scores`` **ذرّي**: تبديل مخطّط DROP+CREATE+فهرسة+INSERT
+    داخل معاملة واحدة (BEGIN صريح) — أي فشل ⇒ تراجع كامل ⇒ الكاش القديم يبقى سليماً
+    (لا حالة نصفية). لا يمسّ أي سجلّ/أرشيف/سعر/إرسال.
   • ``--check`` وضع قراءة-فقط: يطبع الحالة الحالية بلا أي كتابة.
 
 يُسجَّل الناتج (طابع زمني + عدد الصفوف + rebuilt_at قبل/بعد) لتشخيص أي فشل صامت.
@@ -22,6 +22,14 @@ import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
+
+# اجعل الطباعة آمنة الترميز مهما كان ترميز الطرفية/الوجهة: على console الويندوز
+# (cp1256) لا تُرمَّز الرموز ✅/⚠️ (U+2705/U+26A0) فيرمي ``print`` UnicodeEncodeError
+# ويخرج السكربت 1 (فشل كاذب) رغم أن الكاش أُودِع ذرّياً قبلها. reconfigure يزيل الفخّ.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 # جذر المشروع على المسار حتى يعمل السكربت من أي مجلد (المهمة المجدولة).
 ROOT = Path(__file__).resolve().parent.parent
