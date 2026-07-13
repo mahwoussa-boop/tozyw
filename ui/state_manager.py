@@ -284,7 +284,28 @@ class AppState:
         }
         self.hidden_products = set(snap.get("hidden_products") or set())
         self.processed_log = list(snap.get("processed_log") or [])
+        self._reconcile_section_counts()
         return True
+
+    def _reconcile_section_counts(self) -> None:
+        """يُصلح عدّاد لوحة التحكم إن تجمّد عن الأقسام الحيّة (لقطة قديمة).
+
+        لقطة أُنتِجت قبل مزامنة العدّاد قد تحمل ``section_counts`` قديماً لا يطابق
+        ``sections`` (مثال: زر إنقاذ قديم نقل صفوفاً ولم يحدّث العدّاد). نُعيد بناء
+        عدّاد الأقسام الخمسة من الطول الحيّ ونُبقي ``missing`` كما هو. محروس.
+        """
+        ar = self.analysis_results
+        secs = self.sections
+        if ar is None or not hasattr(ar, "section_counts") or not isinstance(secs, dict):
+            return
+        try:
+            from core.enums import SectionType
+            for key in ("price_raise", "price_lower", "approved", "review", "excluded"):
+                df = secs.get(key)
+                if df is not None:
+                    ar.section_counts[SectionType(key)] = len(df)
+        except Exception:  # noqa: BLE001 — العدّاد تجميلي؛ فشله لا يمنع الاستعادة
+            pass
 
     def save(self, store: StateStore) -> None:
         """يحفظ الحالة في المخزن (مفتاح واحد يحمل الكائن)."""
