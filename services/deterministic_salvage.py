@@ -354,3 +354,49 @@ def load_perfume_competitor_pool(db_path: Optional[str] = None) -> pd.DataFrame:
     )
     out = df[perf].reset_index(drop=True)
     return out if not out.empty else df
+
+
+def apply_deterministic_salvage(
+    sections: dict[str, pd.DataFrame],
+    *,
+    result: Any = None,
+    pool: Optional[pd.DataFrame] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+) -> int:
+    """يشغّل الإنقاذ الحتمي ويطبّقه على ``sections`` (تعديل موضعي) — نواة مشتركة.
+
+    ينقل المطابقات القوية من «excluded» إلى «review»، يستبدل «excluded» بالباقي،
+    ويحدّث ``result.section_counts`` إن مُرِّر (كي لا يتجمّد عدّاد لوحة التحكم).
+    خدمة نقية: لا Streamlit، لا كتابة قرص — المستدعي يتكفّل بالحفظ.
+
+    Returns: عدد الصفوف المُنقَذة (0 إن لا مستبعدات أو لا نظير قوي).
+    """
+    excluded_df = sections.get("excluded", pd.DataFrame())
+    if excluded_df is None or excluded_df.empty:
+        return 0
+
+    if pool is None:
+        pool = load_perfume_competitor_pool()
+    if pool is None or pool.empty:
+        return 0
+
+    res = salvage_excluded_deterministic(excluded_df, pool, progress_cb=progress_cb)
+    n_match = len(res.salvaged_matches)
+    if n_match == 0:
+        return 0
+
+    old_review = sections.get("review", pd.DataFrame())
+    sections["review"] = pd.concat(
+        [old_review, res.salvaged_matches], ignore_index=True,
+    )
+    sections["excluded"] = res.stayed_excluded
+
+    # تحديث العدّاد المخزَّن (لقطة لوحة التحكم) من الأقسام الحيّة بعد النقل
+    if result is not None and hasattr(result, "section_counts"):
+        try:
+            from core.enums import SectionType
+            result.section_counts[SectionType.EXCLUDED] = len(sections["excluded"])
+            result.section_counts[SectionType.REVIEW] = len(sections["review"])
+        except Exception:  # noqa: BLE001 — العدّاد تجميلي؛ فشله لا يُبطل النقل
+            pass
+    return n_match

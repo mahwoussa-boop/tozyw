@@ -21,6 +21,7 @@ from conf.constants import (
 )
 from services.deterministic_salvage import (
     DetSalvageResult,
+    apply_deterministic_salvage,
     is_single_perfume,
     salvage_excluded_deterministic,
 )
@@ -150,3 +151,59 @@ def test_empty_competitors_keeps_all():
     res = salvage_excluded_deterministic(exc, pd.DataFrame())
     assert len(res.stayed_excluded) == 1
     assert res.errors  # يُبلّغ عن غياب الكتالوج (لا فقدان صامت)
+
+
+# ═══════════ النواة المشتركة apply_deterministic_salvage ═══════════
+class _FakeResult:
+    """بديل خفيف عن AnalysisResult — يحمل section_counts فقط."""
+    def __init__(self, counts):
+        self.section_counts = counts
+
+
+def test_apply_moves_sections_and_updates_counts():
+    from core.enums import SectionType
+    exc = _excluded([
+        ("عطر ليلة خميس للرجال 100مل", 150.0),      # يُنقَذ
+        ("عطر مجهول تماماً زابليكوس 100مل", 80.0),  # يبقى
+    ])
+    pool = _comps([
+        {"product_name": "عطر ليلة خميس للرجال او دي برفيوم 100 مل", "price": 120.0},
+    ])
+    sections = {"excluded": exc, "review": pd.DataFrame()}
+    result = _FakeResult({SectionType.EXCLUDED: 2, SectionType.REVIEW: 0})
+
+    n = apply_deterministic_salvage(sections, result=result, pool=pool)
+
+    assert n == 1
+    assert len(sections["excluded"]) == 1      # نقص واحد
+    assert len(sections["review"]) == 1        # زاد واحد
+    # العدّاد المخزَّن تتبّع الأقسام الحيّة (لا تجمّد)
+    assert result.section_counts[SectionType.EXCLUDED] == 1
+    assert result.section_counts[SectionType.REVIEW] == 1
+
+
+def test_apply_no_match_leaves_everything_and_counts_intact():
+    from core.enums import SectionType
+    exc = _excluded([("عطر مجهول تماماً زابليكوس 100مل", 80.0)])
+    pool = _comps([{"product_name": "عطر شانيل نمبر فايف نسائي", "price": 500.0}])
+    sections = {"excluded": exc, "review": pd.DataFrame()}
+    result = _FakeResult({SectionType.EXCLUDED: 1, SectionType.REVIEW: 0})
+
+    n = apply_deterministic_salvage(sections, result=result, pool=pool)
+
+    assert n == 0
+    assert len(sections["excluded"]) == 1
+    assert result.section_counts[SectionType.EXCLUDED] == 1  # بلا تغيير
+
+
+def test_apply_empty_excluded_is_noop():
+    sections = {"excluded": pd.DataFrame(), "review": pd.DataFrame()}
+    assert apply_deterministic_salvage(sections, pool=_comps([])) == 0
+
+
+def test_apply_empty_pool_is_noop():
+    exc = _excluded([("عطر ليلة خميس للرجال 100مل", 150.0)])
+    sections = {"excluded": exc, "review": pd.DataFrame()}
+    # pool فارغ → لا إنقاذ، لا كسر
+    assert apply_deterministic_salvage(sections, pool=pd.DataFrame()) == 0
+    assert len(sections["excluded"]) == 1

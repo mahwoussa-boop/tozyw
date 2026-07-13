@@ -40,7 +40,7 @@ def _run_deterministic_salvage(state: AppState) -> None:
     """إنقاذ حتمي (بلا ذكاء/بلا API): ينقل المطابق القوي من «مستبعد» إلى «مراجعة»."""
     import streamlit as st
 
-    from services.deterministic_salvage import salvage_excluded_deterministic
+    from services.deterministic_salvage import apply_deterministic_salvage
 
     sections = state.sections if isinstance(state.sections, dict) else {}
     excluded_df = sections.get("excluded", pd.DataFrame())
@@ -60,31 +60,21 @@ def _run_deterministic_salvage(state: AppState) -> None:
         progress.progress(min(done / max(total, 1), 1.0),
                           text=f"🔎 فحص {done:,}/{total:,} عطر…")
 
-    result = salvage_excluded_deterministic(excluded_df, pool, progress_cb=_update)
+    # النواة المشتركة: تنقل الصفوف وتحدّث عدّاد لوحة التحكم (section_counts) معاً
+    n_match = apply_deterministic_salvage(
+        sections, result=state.analysis_results, pool=pool, progress_cb=_update,
+    )
     progress.empty()
 
-    n_match = len(result.salvaged_matches)
     if n_match > 0:
-        old_review = sections.get("review", pd.DataFrame())
-        sections["review"] = pd.concat(
-            [old_review, result.salvaged_matches], ignore_index=True,
-        )
-        sections["excluded"] = result.stayed_excluded
         state.sections = sections
         state.persist_results()
         st.success(
-            f"🔎 فُحص {result.n_perfumes:,} عطراً مفرداً — "
-            f"**{n_match:,}** وُجد له نظير قوي وانتقل إلى ⚠️ تحت المراجعة "
-            f"(بلا تسعير تلقائي — قرار السعر لك، وقابل للتراجع)."
+            f"🔎 **{n_match:,}** عطراً مستبعداً وُجد له نظير قوي وانتقل إلى "
+            f"⚠️ تحت المراجعة (بلا تسعير تلقائي — قرار السعر لك، وقابل للتراجع)."
         )
     else:
-        st.info(
-            f"✅ فُحص {result.n_perfumes:,} عطراً مفرداً — "
-            "لم يُعثر على نظير يبلغ عتبة الثقة الصارمة."
-        )
-    if result.errors:
-        for err in result.errors:
-            st.caption(f"⚠️ {err}")
+        st.info("✅ لم يُعثر على نظير يبلغ عتبة الثقة الصارمة بين المستبعدات.")
 
 
 def _run_salvage(state: AppState, container: Any) -> None:

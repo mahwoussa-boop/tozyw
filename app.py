@@ -88,6 +88,17 @@ def _make_analyze(
                 sections, result, missing_clean, astats = run_pricing_analysis(
                     container, our_df, missing_df=missing_df,
                 )
+            # ── 🔎 إنقاذ حتمي تلقائي: ينقذ العطور المستبعدة بإلزام الماركة إلى «مراجعة» ──
+            # يتخطّى حجب الماركة في المحرّك (بلا لمسه) وينقل المطابق القوي فقط —
+            # قابل للتراجع، بلا تسعير تلقائي. محروس: فشله لا يكسر التحليل.
+            try:
+                from services.deterministic_salvage import apply_deterministic_salvage
+                with st.spinner("🔎 إنقاذ العطور المستبعدة بإلزام الماركة…"):
+                    n_salvaged = apply_deterministic_salvage(sections, result=result)
+                if n_salvaged:
+                    astats["deterministic_salvaged"] = n_salvaged
+            except Exception as _exc:  # noqa: BLE001
+                astats["salvage_error"] = str(_exc)[:200]
             state.sections = sections
             state.missing_df = missing_clean
             try:
