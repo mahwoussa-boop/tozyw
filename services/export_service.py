@@ -362,6 +362,12 @@ class ExportService:
             record_shadow(products, path=f"export.{wtype}")
         except Exception:
             pass
+        # ── أرضية خطأ الكشط (أ2): يحجز سعراً < 50% من وسيط السوق للمراجعة ──
+        from services.send_floor_guard import split_below_floor
+        products, blocked_low_price = split_below_floor(products)
+        if not products:
+            return {"success": True, "status_code": 0, "body": "",
+                    "blocked_low_price": blocked_low_price}
         poster = self._poster
         if poster is None:  # pragma: no cover - شبكة حقيقية
             import requests
@@ -387,6 +393,8 @@ class ExportService:
         if not success:
             # رسالة الخطأ الحقيقية من Make (سبب الرفض) لا رقم الحالة فقط.
             result["error"] = f"HTTP {code}: {body}" if body else f"HTTP {code}"
+        if blocked_low_price:
+            result["blocked_low_price"] = blocked_low_price
         self._log_send_batch(wtype, products, code or 0, success, body or "")
         return result
 
