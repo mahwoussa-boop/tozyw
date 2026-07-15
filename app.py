@@ -17,8 +17,10 @@ import streamlit as st  # الاستيراد العلوي الوحيد لـ Stre
 from bootstrap import (
     Container,
     build_container,
+    populate_our_catalog,
     run_missing_analysis,
     run_pricing_analysis,
+    run_v4_post_analysis,
 )
 from ui.pages import (
     approved,
@@ -55,31 +57,8 @@ def _container() -> Container:
     return build_container()
 
 
-def _populate_our_catalog(our_df: Any) -> None:
-    """يملأ جدول ``our_catalog`` من كتالوجنا المرفوع كي يعمل مطابق الملكية
-    «لديك/ليس لديك» على مرجع حقيقي (بدونه يظهر كل منتج منافس «ليس لديك»).
-
-    بيان-بيانات فقط: لا يغيّر منطق المطابقة ولا بطاقة «ليس لديك» — يملأ المصدر.
-    يستخرج الأعمدة الفعلية عبر ``name_column`` وثوابت الكتالوج (لا يفترض الأسماء)؛
-    إن غاب عمود الاسم لا يُدرِج شيئاً (كي لا يُفسد الجدول). أخطاؤه لا تُفشل الرفع.
-    """
-    try:
-        from conf.constants import COL_OUR_ID, COL_OUR_PRICE
-        from services.catalog_service import name_column
-        from utils.db_manager import upsert_our_catalog
-
-        ncol = name_column(our_df)
-        if not ncol or ncol not in our_df.columns:
-            return  # لا عمود اسم موثوق ⇒ لا إدراج (حارس ضد ملء فراغات)
-        upsert_our_catalog(
-            our_df,
-            name_col=ncol,
-            id_col=(COL_OUR_ID if COL_OUR_ID in our_df.columns else ""),
-            price_col=(COL_OUR_PRICE if COL_OUR_PRICE in our_df.columns else ""),
-        )
-    except Exception as exc:  # الملء مساعد؛ فشله لا يوقف التحليل/الرفع
-        import logging
-        logging.getLogger(__name__).warning("تعذّر ملء our_catalog: %s", exc)
+# انتقل منطق الملء وv4 إلى bootstrap.py (طبقة خدمات نقية يشاركها مشغّل الخلفية).
+_populate_our_catalog = populate_our_catalog
 
 
 def _make_analyze(
@@ -109,6 +88,17 @@ def _make_analyze(
                 sections, result, missing_clean, astats = run_pricing_analysis(
                     container, our_df, missing_df=missing_df,
                 )
+            # ── 🔎 إنقاذ حتمي تلقائي: ينقذ العطور المستبعدة بإلزام الماركة إلى «مراجعة» ──
+            # يتخطّى حجب الماركة في المحرّك (بلا لمسه) وينقل المطابق القوي فقط —
+            # قابل للتراجع، بلا تسعير تلقائي. محروس: فشله لا يكسر التحليل.
+            try:
+                from services.deterministic_salvage import apply_deterministic_salvage
+                with st.spinner("🔎 إنقاذ العطور المستبعدة بإلزام الماركة…"):
+                    n_salvaged = apply_deterministic_salvage(sections, result=result)
+                if n_salvaged:
+                    astats["deterministic_salvaged"] = n_salvaged
+            except Exception as _exc:  # noqa: BLE001
+                astats["salvage_error"] = str(_exc)[:200]
             state.sections = sections
             state.missing_df = missing_clean
             try:
@@ -140,122 +130,7 @@ def _make_analyze(
     return _run
 
 
-def _run_v4_post_analysis(
-    container: Container, sections: dict, result: Any,
-) -> None:
-    """يُشغّل خدمات v4 الحقيقية بعد كل تحليل — لا كود ميت.
-
-    ⚠️ أسماء الأعمدة الرسمية (من conf.constants):
-      المنتج / السعر / سعر_المنافس / المنافس / الفرق / نسبة_التطابق
-    """
-    import logging
-    from conf.constants import (
-        COL_OUR_NAME, COL_OUR_PRICE, COL_COMP_PRICE, COL_COMP_STORE,
-    )
-    logger = logging.getLogger("v4_pipeline")
-
-    # 1) كشف الشذوذ: يفحص أسعار كل قسم سعري ويسجل الحالات الشاذة
-    try:
-        total_anomalies = 0
-        for sec_name in ("price_raise", "price_lower"):
-            sec_df = sections.get(sec_name)
-            if sec_df is not None and not sec_df.empty:
-                prices = []
-                for row in sec_df.to_dict('records'):
-                    our_p = float(row.get(COL_OUR_PRICE, 0) or 0)
-                    comp_p = float(row.get(COL_COMP_PRICE, 0) or 0)
-                    if our_p > 0:
-                        prices.append(our_p)
-                    if comp_p > 0:
-                        prices.append(comp_p)
-                if len(prices) >= 3:
-                    anomalies = container.anomaly.detect(
-                        prices, product_name=f"قسم_{sec_name}",
-                    )
-                    for a in anomalies:
-                        container.anomaly.record_anomaly(a)
-                    total_anomalies += len(anomalies)
-        logger.info("✅ كشف الشذوذ: %d حالة شاذة من الأقسام السعرية", total_anomalies)
-    except Exception as e:
-        logger.warning("⚠️ كشف الشذوذ فشل: %s", e)
-
-    # 2) تنبيهات: إشعار بنتائج التحليل
-    try:
-        from core.enums import SectionType
-        counts = result.section_counts
-        raise_n = counts.get(SectionType.PRICE_RAISE, 0)
-        lower_n = counts.get(SectionType.PRICE_LOWER, 0)
-        review_n = counts.get(SectionType("review"), 0)
-
-        # طيّ إشعارات التحليل السابقة (read=1، بلا حذف) كي يظهر أحدث رقم فقط لكل فئة
-        container.notifier.mark_category_read("analysis")
-
-        if raise_n > 0:
-            container.notifier.notify(
-                title="🔴 منتجات تحتاج رفع سعر",
-                body=f"تم رصد {raise_n} منتج بسعر أقل من المنافسين",
-                severity="warning" if raise_n > 20 else "info",
-                category="analysis",
-            )
-        if lower_n > 0:
-            container.notifier.notify(
-                title="🟢 منتجات بسعر أعلى",
-                body=f"{lower_n} منتج سعرنا أعلى من المنافسين",
-                severity="info",
-                category="analysis",
-            )
-        if review_n > 0:
-            container.notifier.notify(
-                title="⚠️ منتجات تحت المراجعة",
-                body=f"{review_n} منتج بحاجة لقرار يدوي",
-                severity="warning",
-                category="analysis",
-            )
-        logger.info(
-            "✅ التنبيهات: raise=%d lower=%d review=%d",
-            raise_n, lower_n, review_n,
-        )
-    except Exception as e:
-        logger.warning("⚠️ التنبيهات فشلت: %s", e)
-
-    # 3) لقطات أسعار: تسجيل وضع السوق الحالي
-    try:
-        snap_count = 0
-        for sec_name in ("price_raise", "price_lower", "approved"):
-            sec_df = sections.get(sec_name)
-            if sec_df is not None and not sec_df.empty:
-                for row in sec_df.head(100).to_dict('records'):
-                    our_p = float(row.get(COL_OUR_PRICE, 0) or 0)
-                    comp_p = float(row.get(COL_COMP_PRICE, 0) or 0)
-                    comp_name = str(row.get(COL_COMP_STORE, "unknown"))
-                    prod_name = str(row.get(COL_OUR_NAME, ""))
-                    if our_p > 0 and comp_p > 0 and prod_name:
-                        container.price_monitor.take_snapshot(
-                            product_name=prod_name,
-                            our_price=our_p,
-                            competitor_prices={comp_name: comp_p},
-                        )
-                        snap_count += 1
-        logger.info("✅ لقطات الأسعار: تم تسجيل %d لقطة", snap_count)
-    except Exception as e:
-        logger.warning("⚠️ لقطات الأسعار فشلت: %s", e)
-
-    # 4) جودة البيانات: تقييم جودة الإدخال
-    try:
-        for sec_name, sec_df in sections.items():
-            if sec_df is not None and not sec_df.empty:
-                score = container.data_quality.score(sec_df)
-                if score.overall < 50:  # مقياس 0–100
-                    container.notifier.notify(
-                        title=f"📊 جودة بيانات منخفضة: {sec_name}",
-                        body=f"درجة الجودة {score.overall:.0f}/100 — تحقق من البيانات",
-                        severity="warning",
-                        category="quality",
-                    )
-        logger.info("✅ فحص الجودة: تم تقييم %d قسم", len(sections))
-    except Exception as e:
-        logger.warning("⚠️ فحص الجودة فشل: %s", e)
-
+_run_v4_post_analysis = run_v4_post_analysis
 
 
 def _dashboard(state: AppState, store: StateStore, container: Container) -> None:
@@ -381,10 +256,11 @@ def _sync_nav() -> None:
 
 def _sidebar(state: AppState, container: Container) -> str:
     """شريط جانبي لاختيار القسم (أزرار متوسطة–كبيرة)."""
+    from config import APP_VERSION
     from ui.components.page_header import sidebar_nav_css
 
     st.sidebar.markdown(sidebar_nav_css(), unsafe_allow_html=True)
-    st.sidebar.title("🧪 مهووس v4")
+    st.sidebar.title(f"🧪 مهووس {APP_VERSION}")
     # الإشعارات: قابلة للعرض والمسح (ليست نصاً عالقاً) — تُسرد آخرها مع زرّ تحديد كمقروء.
     try:
         unread = container.notifier.unread_count()

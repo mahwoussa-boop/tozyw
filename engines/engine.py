@@ -1738,6 +1738,30 @@ def _group_in_text(group_idx, text):
 
 
 # ═══════════════════════════════════════════════════════
+#  v36: كشف «مجموعة/طقم» متّسق مع normalize (طرفان متناظران)
+#  normalize يحوّل «مجموعة»→«مgوعه»، فكشفها على النص المطبَّع بكلمات خام يفشل
+#  على جهتنا (المطبَّعة) بينما ينجح على المنافس (الخام) ⇒ رفض مجموعة↔مجموعة خطأً.
+#  الحل: نطبّع الكلمات المفتاحية مرة واحدة ونقارنها على النص المطبَّع للطرفين.
+# ═══════════════════════════════════════════════════════
+# v37: مواءمة مفردات الكشف مع classify_product (سطر ~1246). كانت coffret/gift/سيت/هدية
+#      تُصنَّف «set» في classify لكن _is_set_norm يفوّتها ⇒ رفض مجموعة↔مجموعة شرعي حين
+#      يستعمل أحد الطرفين مفردةً من هنا والآخر من هناك. نتجنّب «set» الإنجليزية المجرّدة
+#      عمداً: مطابقة substring على النص المطبَّع تُخطئ في sunset/closet (classify يحرسها بمسافة).
+_SET_KW_NORM = tuple(dict.fromkeys(
+    normalize(w).lower() for w in ('مجموعة', 'مجموعه', 'طقم', 'gift set', 'gift box',
+                                   'coffret', 'gift', 'هدية', 'سيت')
+))
+
+
+def _is_set_norm(norm_text: str) -> bool:
+    """True إذا كان النص (المطبَّع مسبقاً) مجموعة/طقم — كشف صامد أمام normalize."""
+    if not norm_text:
+        return False
+    nl = norm_text.lower()
+    return any(k in nl for k in _SET_KW_NORM)
+
+
+# ═══════════════════════════════════════════════════════
 #  الكلاس الجديد: Pre-normalized Competitor Index
 #  يُبنى مرة واحدة لكل ملف منافس ← يسرّع الـ matching 5x
 # ═══════════════════════════════════════════════════════
@@ -1890,6 +1914,11 @@ class CompIndex:
         # ⚡ v31.8: pre-compute per-search constants
         our_pnums = _extract_product_numbers(our_norm) if our_norm else set()
         o_n_low = our_norm.lower() if our_norm else ""
+        # v36: كشف مجموعة ثابت للبحث كله — normalize يشوّه «مجموعة» فيُخطئ classify
+        #      ويُرجع 'retail' لمجموعاتنا؛ نثبّتها 'set' لتناظر فلتر التصنيف مع المنافس.
+        _our_is_set = _is_set_norm(o_n_low)
+        if _our_is_set:
+            our_class = 'set'
 
         for _, fast_score, vi in fast:
             if fast_score < 45: continue
@@ -1930,9 +1959,10 @@ class CompIndex:
                     continue
                 if (our_class == 'tester') != (c_class == 'tester'):
                     continue
-            # v31.11: حارس المجموعات/الطقم — لا نطابق مجموعة مع عطر فردي أبداً
-            _our_is_set = any(w in o_n_low for w in ('مجموعة','مجموعه','طقم','gift set','gift box'))
-            _comp_is_set = any(w in (name.lower() if name else '') for w in ('مجموعة','مجموعه','طقم','gift set','gift box'))
+            # v36: حارس المجموعات/الطقم — لا نطابق مجموعة مع عطر فردي أبداً.
+            #      مقارنة متناظرة على النص المطبَّع للطرفين (كانت جهتنا مطبَّعة
+            #      والمنافس خام ⇒ رفض مجموعة↔مجموعة الشرعي). set↔set يمرّ الآن.
+            _comp_is_set = _is_set_norm(self.norm_names[idx] if idx < len(self.norm_names) else "")
             if _our_is_set != _comp_is_set:
                 continue
             # حتى لو تطابق التصنيف، احرس أسماء المنتجات غير العطرية صراحةً في اسم المنافس
@@ -2039,10 +2069,14 @@ class CompIndex:
 
             # ═══ Flankers Guard — مجموعات مترادفة (v31.10d) ═══
             c_n_low = name.lower() if name else ""
+            # v35: نقارن مطبَّعاً↔مطبَّعاً — o_n_low مطبَّع أصلاً بينما الاسم الخام
+            #      يحمل همزات تُفشل الكشف («اورا»⊂«اوراق» عندنا مقابل «أوراق»
+            #      الخام عند المنافس ⇒ رفض التوأم المطابق 100%)
+            c_flank_low = self.norm_names[idx].lower() if idx < len(self.norm_names) else c_n_low
             _flanker_mismatch = False
             for gi in range(len(_FLANKER_GROUPS)):
                 in_our = _group_in_text(gi, o_n_low)
-                in_comp = _group_in_text(gi, c_n_low)
+                in_comp = _group_in_text(gi, c_flank_low)
                 if in_our != in_comp:
                     _flanker_mismatch = True
                     break
@@ -2504,6 +2538,72 @@ def _row(product, our_price, our_id, brand, size, ptype, gender,
 #  مطابقة منتج واحد — مساعد للـ Real-Time Pipeline (Task 2.3)
 # ═══════════════════════════════════════════════════════
 
+def _our_brand_candidates(extracted: str, brand_from_row: str) -> list:
+    """v35: مفاتيح ماركة مرشّحة للبحث ماركة-أولاً — تُجرَّب كلها بلا تكرار.
+
+    اسم منتجنا قد لا يحمل الماركة، وعمود سلة «عربي | English» قد لا يكون في
+    KNOWN_BRANDS (روسيندو ماتيو…)، والمنافسون يخزّنون الماركة بصيغ متعددة
+    تنتج مفاتيح فهرسة متنافرة (مزدوجة/عربية/إنجليزية) — فنجرّب بالترتيب:
+    المستخرَجة ثم extract_brand(العمود) ثم العمود كاملاً ثم كل شطر حول «|».
+    التكرار يُزال بمفتاح الفهرسة النهائي normalize().lower() نفسه، فلا يُعاد
+    البحث الضبابي على نفس دلو الماركة مرتين.
+    """
+    cands: list = []
+    seen: set = set()
+
+    def _add(x):
+        x = (x or "").strip()
+        if not x:
+            return
+        k = normalize(x).lower()
+        if k and k not in seen:
+            seen.add(k)
+            cands.append(x)
+
+    _add(extracted)
+    bfr = (brand_from_row or "").strip()
+    if bfr:
+        _add(extract_brand(bfr))
+        _add(bfr)
+        for part in bfr.split("|"):
+            _add(part)
+    return cands
+
+
+def _brand_for_pline(product: str, extracted: str, brand_keys: list) -> str:
+    """v35: ماركة تجريد خطّ الإنتاج — عند غياب المستخرَجة نلتقط أول مفتاح
+    يظهر فعلاً في الاسم (extract_product_line تجرّد بالاستبدال النصّي فقط،
+    وإلا بقيت الماركة داخل خطّنا وسقط المرشح على بوّابة PLINE<60)."""
+    if extracted:
+        return extracted
+    pl = (product or "").lower()
+    pn = normalize(product or "")
+    for k in brand_keys:
+        kl = (k or "").lower()
+        kn = normalize(k or "")
+        if (kl and kl in pl) or (kn and kn in pn):
+            return k
+    return ""
+
+
+def _search_indices(indices: dict, our_n: str, brand_keys: list, size, ptype,
+                    gender, our_pline: str = "", top_n: int = 6, our_price=0) -> list:
+    """v35: يجمع مرشحي كل الفهارس عبر كل مفاتيح الماركة، ويزيل تكرار
+    (منافس، اسم) — الصف الواحد قد يصل من مفتاحين (المزدوج والمفرد)."""
+    out: list = []
+    seen: set = set()
+    for bk in (brand_keys or [""]):
+        for idx_obj in indices.values():
+            for c in idx_obj.search(our_n, bk, size, ptype, gender,
+                                    our_pline=our_pline, top_n=top_n,
+                                    our_price=our_price):
+                key = (c.get("competitor", ""), c.get("name", ""))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(c)
+    return out
+
+
 def match_single_product(
     product: str,
     our_price: float,
@@ -2543,15 +2643,15 @@ def match_single_product(
         Never returns None — always returns a complete result row.
     """
     our_n  = normalize(product)
-    our_pl = extract_product_line(product, brand)
+    # v35: جسر مفاتيح الماركة — الاسم قد لا يحمل الماركة وعمود سلة قد لا يُستخرَج
+    brand_keys = _our_brand_candidates(brand, display_brand)
+    our_pl = extract_product_line(product, _brand_for_pline(product, brand, brand_keys))
 
-    # Gather candidates from all competitor indices
-    all_cands: list = []
-    for idx_obj in indices.values():
-        all_cands.extend(
-            idx_obj.search(our_n, brand, size, ptype, gender,
-                           our_pline=our_pl, top_n=6, our_price=our_price)
-        )
+    # Gather candidates from all competitor indices (كل مفاتيح الماركة، بلا تكرار)
+    all_cands: list = _search_indices(
+        indices, our_n, brand_keys, size, ptype, gender,
+        our_pline=our_pl, top_n=6, our_price=our_price,
+    )
 
     if not all_cands:
         return _excluded_match_row(
@@ -2771,6 +2871,17 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                                         last_score=float(best.get("score") or 0))
                 if rr is not None:
                     results.append(rr)
+                else:
+                    # v37: تناظر مع مسار ≥85 — لا نُسقط منتجنا صامتاً إن أعاد _row
+                    #      قيمة None؛ نحفظه صفّاً مستبعداً مرئياً (يغلق التوازن).
+                    audit_stats["dropped_none"] = audit_stats.get("dropped_none", 0) + 1
+                    results.append(_excluded_match_row(
+                        it.get("product", ""), it.get("our_price", 0.0), it.get("our_id", ""),
+                        it.get("brand", ""), it.get("size", 0), it.get("ptype", ""), it.get("gender", ""),
+                        our_img=it.get("our_img", ""), our_url=it.get("our_url", ""),
+                        no=it.get("our_no", ""),
+                        score=0.0, مصدر_المطابقة="row_returned_none",
+                    ))
             except Exception as _flush_exc:
                 # Phase 0: never drop silently. Record an error row in the
                 # ledger so the invariant still balances and the run report
@@ -2785,6 +2896,20 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                 _lg.getLogger("engines.engine").error(
                     "flush row error (comp_id=%s): %s", _cid, _flush_exc,
                 )
+                # v37: احفظ منتجنا كصفّ مستبعد بدل إسقاطه صامتاً — الاعتماد على
+                #      recover_uncovered_catalog وحده يفقد التوائم (يُزيل تكرار
+                #      الأسماء)، فنغلق الثغرة عند المصدر داخل المحرّك.
+                try:
+                    audit_stats["dropped_flush_error"] = audit_stats.get("dropped_flush_error", 0) + 1
+                    results.append(_excluded_match_row(
+                        it.get("product", ""), it.get("our_price", 0.0), it.get("our_id", ""),
+                        it.get("brand", ""), it.get("size", 0), it.get("ptype", ""), it.get("gender", ""),
+                        our_img=it.get("our_img", ""), our_url=it.get("our_url", ""),
+                        no=it.get("our_no", ""),
+                        score=0.0, مصدر_المطابقة="flush_row_error",
+                    ))
+                except Exception:
+                    pass
                 continue
         pending.clear()
         # ✅ إصلاح #2: حذف time.sleep(0.5) — مخالف لقواعد Streamlit Main Thread
@@ -2827,24 +2952,10 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                 progress_callback((i + 1) / total, results)
             continue
 
-        # v31.6: التستر والعينات لم تعد تُسقط — تُقارن مع نظيراتها
-        _product_class = classify_product(product)
-
-        # v31.11b: المجموعات والطقم لا تُقارن مع عطور فردية — تُستبعد مباشرة
-        _is_our_set = any(w in product.lower() for w in ('مجموعة','مجموعه','طقم'))
-        if _is_our_set or _product_class == 'set':
-            audit_stats["excluded_sets"] += 1
-            results.append(_excluded_match_row(
-                product, 0.0, _pid(row, our_id_col), "", extract_size(product), "", "",
-                our_img=_cell_clean(row, our_img_col),
-                our_url=_cell_clean(row, our_url_col),
-                no=our_no,
-                score=0, مصدر_المطابقة="excluded_set_product",
-            ))
-            if progress_callback:
-                progress_callback((i + 1) / total, results)
-            continue
-
+        # v36: المجموعات/الأطقم لم تعد تُستبعَد قبل المطابقة — تمرّ إلى المطابقة
+        #      ويحرسها داخل search() فلتر التصنيف (_NONPERF) + حارس المجموعة
+        #      المتناظر: مجموعة↔مجموعة تُطابَق، ومجموعة↔عطر فردي تبقى مرفوضة.
+        #      (كان استبعاداً أعمى يُسقط كل مجموعاتنا، منها ~97 لها توأم مطابق.)
         size_ml = extract_size(product)
         if size_ml > 0 and size_ml < 2:
             # أقل من 2ml فقط — عينات صغيرة جداً
@@ -2877,13 +2988,17 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         ptype   = extract_type(product)
         gender  = extract_gender(product)
         our_n   = normalize(product)
-        our_pl  = extract_product_line(product, brand)
+        # v35: جسر مفاتيح الماركة — extract_brand(الاسم) وحدها كانت تُسقط أي
+        #      منتج لا يحمل ماركة معروفة في اسمه إلى «مستبعد (لا يوجد تطابق)»
+        #      رغم امتلاء عمود «الماركة» في الكتالوج (3,606 حالة في لقطة 2026-07-11)
+        brand_keys = _our_brand_candidates(brand, brand_from_row)
+        our_pl  = extract_product_line(product, _brand_for_pline(product, brand, brand_keys))
 
-        # ── جمع المرشحين من كل الفهارس ──
-        all_cands = []
-        for idx_obj in indices.values():
-            all_cands.extend(idx_obj.search(our_n, brand, size, ptype, gender,
-                                            our_pline=our_pl, top_n=3, our_price=our_price))
+        # ── جمع المرشحين من كل الفهارس (كل مفاتيح الماركة، بلا تكرار) ──
+        all_cands = _search_indices(
+            indices, our_n, brand_keys, size, ptype, gender,
+            our_pline=our_pl, top_n=3, our_price=our_price,
+        )
 
         # v31.11b: تنقية all_cands — حذف المنتجات بخط إنتاج مختلف
         if our_pl and all_cands:

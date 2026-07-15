@@ -8,11 +8,13 @@ tests/test_opportunity_service.py — اختبار «رادار الفرص» (ا
 from services.opportunity_service import (
     rank_opportunities,
     score_row,
+    opportunity_to_card_row,
     Opportunity,
     W_STOCKOUT,
     W_DEMAND,
     W_RATING,
 )
+from ui.components.comparison_card import build_missing_card_html
 
 
 def _row(norm_name, store_count, out_ratio, rating_avg=None,
@@ -106,3 +108,35 @@ def test_in_our_catalog_does_not_affect_score():
 def test_weights_ordering_contract():
     """عقد التصميم: وزن النفاد هو الأعلى ثم الطلب ثم التقييم."""
     assert W_STOCKOUT > W_DEMAND > W_RATING
+
+
+# ────────────── (ج) جسر البطاقة: opportunity_to_card_row (نقيّ) ──────────────
+def _opp(**kw) -> Opportunity:
+    """Opportunity نموذجي (كل الحقول المطلوبة) مع تجاوزات اختيارية."""
+    base = dict(
+        norm_name="عطر لطافة", store_count=5, out_ratio=0.6,
+        price_min=90.0, price_median=110.0, price_max=130.0,
+        instock_price_min=100.0, rating_avg=4.2, rating_count=8,
+        in_our_catalog=False, suggested_price=99.0, score=0.7,
+        data_age_days=1.0, image_url="https://x/a.jpg", product_url="https://x/p",
+    )
+    base.update(kw)
+    return Opportunity(**base)
+
+
+def test_card_row_keys_values_and_render():
+    r = opportunity_to_card_row(_opp())
+    assert r["منتج_المنافس"] == "عطر لطافة" and r["سعر_المنافس"] == 100.0
+    assert r["السعر_المقترح"] == 99.0 and r["رابط_المنافس"] == "https://x/p"
+    assert r["عدد_المنافسين"] == 5 and r["المنافس"] == "5 متجر"
+    assert r["الماركة"] == "" and r["مستوى_الثقة"] == "" and r["ownership"] == ""
+    assert (r["score"], r["out_ratio"], r["data_age_days"]) == (0.7, 0.6, 1.0)
+    assert "mhw-card" in build_missing_card_html(r)   # يتدفّق للبطاقة بلا استثناء
+
+
+def test_card_row_price_fallback_and_image_none_safe():
+    r = opportunity_to_card_row(
+        _opp(instock_price_min=None, image_url=None, product_url=None))
+    assert r["سعر_المنافس"] == 90.0                    # لا متوفّر ⇒ أدنى سعر
+    assert r["صورة_المنافس"] is None and r["رابط_المنافس"] == ""
+    assert "mhw-card" in build_missing_card_html(r)    # لا استثناء رغم None

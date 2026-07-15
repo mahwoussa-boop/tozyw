@@ -66,6 +66,9 @@ class Opportunity:
     last_seen: Optional[str] = None       # MAX(updated_at) للمجموعة — يغذّي عمود «آخر تحديث»
     data_age_days: Optional[float] = None # قِدَم البيانات بالأيام (julianday الآن − آخر تحديث)
     stale_reason: Optional[str] = None    # "stale" إن حُجب الاقتراح للقِدَم، وإلا None
+    image_url: Optional[str] = None       # عرض فقط: ممثّل صورة المنتج عند المنافسين
+    size: Optional[str] = None            # عرض فقط: حجم/سعة العبوة إن توفّرت
+    product_url: Optional[str] = None     # عرض فقط: رابط صفحة المنتج عند منافس
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -173,6 +176,9 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
             last_seen=r.get("last_seen"),
             data_age_days=(float(_age) if _age is not None else None),
             stale_reason=_stale,
+            image_url=r.get("image_url"),
+            size=r.get("size"),
+            product_url=r.get("product_url"),
             score=score_row(r, max_store_count),
         )
         out.append(opp)
@@ -180,11 +186,42 @@ def rank_opportunities(rows: list[dict[str, Any]]) -> list[Opportunity]:
     return out
 
 
+def opportunity_to_card_row(o: Opportunity) -> dict[str, Any]:
+    """يحوّل فرصةً إلى صفّ أعمدة ``build_missing_card_html`` (عرض أمين، دالة نقيّة).
+
+    تجميعٌ عبر متاجر ⇒ لا متجر/ماركة مفردة (فارغة آمنة). السعر = أقلّ سعرٍ *متوفّر*
+    وإلا أدنى سعر. حقول قيمة الرادار (score/out_ratio/data_age_days) تُضاف كمفاتيح
+    إضافية تتجاهلها البطاقة وتعرضها الخطوة 3 كشارات. بلا Streamlit ولا قاعدة.
+    """
+    price = o.instock_price_min if o.instock_price_min is not None else o.price_min
+    return {
+        # ── أعمدة البطاقة (missing_df) ──
+        "منتج_المنافس": o.norm_name or "",
+        "صورة_المنافس": o.image_url,            # قد تكون None — المكوّن يتحمّلها
+        "سعر_المنافس": price,                    # instock وإلا price_min
+        "السعر_المقترح": o.suggested_price,
+        "رابط_المنافس": o.product_url or "",     # فارغ ⇒ المكوّن يولّد رابط بحث
+        "المنافس": f"{o.store_count} متجر",       # لا متجر مفرد في التجميع
+        "عدد_المنافسين": o.store_count,
+        "الماركة": "",                           # لا ماركة مفردة
+        "مستوى_الثقة": "",
+        "منتج_مطابق_محتمل": "",
+        "هو_تستر": "",
+        "المنافسون": "",
+        "ownership": "",
+        # ── حقول قيمة الرادار (شارات الخطوة 3؛ تتجاهلها البطاقة) ──
+        "score": o.score,
+        "out_ratio": o.out_ratio,
+        "data_age_days": o.data_age_days,
+    }
+
+
 # ── الطبقة النجسة: جلب التجميع بـSQL واحد كفؤ (mode=ro، بلا حلقات فوق 175k) ──
 _AGG_SQL = """
 WITH base AS (
     SELECT LOWER(TRIM(norm_name)) AS nn,
-           competitor, price, availability, rating_avg, rating_count, updated_at
+           competitor, price, availability, rating_avg, rating_count, updated_at,
+           image_url, size, product_url
     FROM competitor_products_store
     WHERE norm_name IS NOT NULL AND TRIM(norm_name) <> ''
 ),
@@ -213,6 +250,10 @@ agg AS (
            MIN(CASE WHEN price > 0 AND availability = 1 THEN price END) AS instock_price_min,
            AVG(rating_avg)   AS rating_avg,   -- AVG يتجاهل NULL تلقائياً
            SUM(rating_count) AS rating_count,
+           -- عرض فقط: ممثّل غير فارغ للصورة/الحجم/الرابط (تجميع بسيط، بلا استعلام مرتبط)
+           MAX(NULLIF(image_url, ''))   AS image_url,
+           MAX(NULLIF(size, ''))        AS size,
+           MAX(NULLIF(product_url, '')) AS product_url,
            -- طزاجة البيانات: أحدث تحديث كشط للمجموعة + قِدَمه بالأيام (حارس الطزاجة)
            MAX(updated_at)   AS last_seen,
            julianday('now') - julianday(MAX(updated_at)) AS data_age_days
@@ -230,6 +271,9 @@ SELECT a.nn                                        AS norm_name,
        a.rating_count                              AS rating_count,
        a.last_seen                                 AS last_seen,
        a.data_age_days                             AS data_age_days,
+       a.image_url                                 AS image_url,
+       a.size                                      AS size,
+       a.product_url                               AS product_url,
        CASE WHEN EXISTS (
            SELECT 1 FROM our_catalog o
            WHERE LOWER(TRIM(o.norm_name)) = a.nn
@@ -307,7 +351,7 @@ def latest_data_age_days(db_path: Optional[str] = None) -> Optional[float]:
 
 
 def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
-    """يعيد بناء opportunity_scores (كاش مشتق) وقت الكشط؛ DELETE+INSERT ذرّي؛ خطأ⇒0."""
+    """يعيد بناء opportunity_scores (كاش مشتق) وقت الكشط؛ DROP+CREATE+INSERT ذرّي؛ خطأ⇒0."""
     from utils.data_paths import get_data_db_path
     db_path = db_path or get_data_db_path("pricing_v18.db")
     sf = [f.name for f in fields(Opportunity)]
@@ -317,12 +361,16 @@ def rebuild_opportunity_scores(db_path: Optional[str] = None) -> int:
         ts = datetime.now(timezone.utc).isoformat()
         conn = sqlite3.connect(db_path)
         try:
-            conn.execute(f"CREATE TABLE IF NOT EXISTS opportunity_scores ({cols})")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_nn ON opportunity_scores(norm_name)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_oppscore_score ON opportunity_scores(score)")
             rows = [[getattr(o, c) for c in sf] + [ts] for o in ranked]
+            # تبديل مخطّط ذرّي: DROP+CREATE+فهرسة+إدراج داخل معاملة واحدة صريحة (BEGIN)
+            # يضمن الأعمدة الجديدة على جدول قائم؛ فشل ⇒ تراجع كامل فيبقى الكاش القديم سليماً.
+            # BEGIN صريح ضروري: على py3.14 لا تنضمّ DDL للمعاملة ضمنياً فتُفقَد الذرّية.
             with conn:
-                conn.execute("DELETE FROM opportunity_scores")
+                conn.execute("BEGIN")
+                conn.execute("DROP TABLE IF EXISTS opportunity_scores")
+                conn.execute(f"CREATE TABLE opportunity_scores ({cols})")
+                conn.execute("CREATE INDEX idx_oppscore_nn ON opportunity_scores(norm_name)")
+                conn.execute("CREATE INDEX idx_oppscore_score ON opportunity_scores(score)")
                 conn.executemany(f"INSERT INTO opportunity_scores ({cols}) VALUES ({ph})", rows)
             return len(ranked)
         finally:

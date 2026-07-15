@@ -430,19 +430,118 @@ def _render_quality_report(state: AppState) -> None:
 
 
 def _render_upload(state: AppState, on_analyze: Optional[Callable[..., Any]]) -> None:
-    """منطقة الرفع + زرّ التحليل مع شريط حالة متحرك (st.status + st.progress)."""
+    """منطقة الرفع + زرّ تحليل يعمل في خيط خلفي محصّن ضد الانقطاع.
+
+    الجذر (حادثة 2026-07-12): التحليل المتزامن داخل دورة العرض كان يضيع عرضُه
+    بأي ضغطة/تحديث صفحة أثناء الدقائق الطويلة. الآن يشغّله ``analysis_runner``
+    في خيط خادم مستقل عن الجلسة ويحفظ نتائجه بنفسه. تدهور رشيق: أي تعذّر في
+    مشغّل الخلفية يرتد للمسار المتزامن القديم (``on_analyze``) بلا تغيير سلوك.
+    """
     import streamlit as st
 
+    try:
+        from services import analysis_runner as runner
+    except Exception:  # مشغّل الخلفية غير متاح ⇒ السلوك القديم حرفياً
+        runner = None  # type: ignore[assignment]
+
+    prog = runner.read_progress() if runner else None
+    running = bool(runner and runner.is_running(prog))
+
     uploaded = st.file_uploader("📤 ارفع كتالوجنا (CSV/Excel)", type=["csv", "xlsx"])
-    can_run = uploaded is not None and on_analyze is not None
-    if st.button("🚀 ابدأ التحليل", disabled=not can_run or state.is_analysis_running,
+    can_run = uploaded is not None and (runner is not None or on_analyze is not None)
+    if st.button("🚀 ابدأ التحليل", disabled=not can_run or running or state.is_analysis_running,
                  type="primary", use_container_width=True):
-        with st.status("⏳ جاري التحليل الكامل…", expanded=True) as status:
-            bar = st.progress(0, text="بدء التحليل…")
-            bar.progress(30, text="كشف المفقودات ومطابقة المنافسين…")
-            on_analyze(uploaded)  # type: ignore[misc]
-            bar.progress(100, text="اكتمل")
-            status.update(label="✅ اكتمل التحليل", state="complete")
+        if runner is not None:
+            try:
+                ok, msg = runner.start_background_analysis(
+                    uploaded.getvalue(), uploaded.name,
+                )
+            except Exception as exc:  # عطل غير متوقع في المشغّل ⇒ ارتداد رشيق
+                ok, msg = False, f"__fallback__ {exc}"
+            if ok:
+                st.rerun()  # يُظهر شريط التقدم الحي فوراً
+            elif msg.startswith("__fallback__") and on_analyze is not None:
+                _run_sync_analysis(on_analyze, uploaded)
+            else:
+                st.warning(msg)
+        elif on_analyze is not None:
+            _run_sync_analysis(on_analyze, uploaded)
+
+    if runner is not None:
+        if running:
+            _render_analysis_progress(runner)
+        elif prog and prog.get("done"):
+            _render_analysis_outcome(state, prog)
+
+
+def _run_sync_analysis(on_analyze: Callable[..., Any], uploaded: Any) -> None:
+    """المسار المتزامن القديم كما هو — يُستخدم فقط عند تعذّر مشغّل الخلفية."""
+    import streamlit as st
+
+    with st.status("⏳ جاري التحليل الكامل…", expanded=True) as status:
+        bar = st.progress(0, text="بدء التحليل…")
+        bar.progress(30, text="كشف المفقودات ومطابقة المنافسين…")
+        on_analyze(uploaded)
+        bar.progress(100, text="اكتمل")
+        status.update(label="✅ اكتمل التحليل", state="complete")
+
+
+def _render_analysis_progress(runner: Any) -> None:
+    """لوحة تقدم حية (fragment كل 5 ثوانٍ) لتحليل الخلفية — تنجو من تحديث الصفحة."""
+    import streamlit as st
+
+    @st.fragment(run_every="5s")
+    def _panel() -> None:
+        p = runner.read_progress() or {}
+        if p.get("done") or not runner.is_running(p):
+            st.rerun(scope="app")  # اكتمل/توقف ⇒ إعادة عرض كاملة للحالة النهائية
+            return
+        elapsed, estimate = runner.elapsed_and_estimate(p)
+        ratio = min(0.95, elapsed / estimate)  # لا 100% قبل الاكتمال الفعلي
+        label = runner.PHASE_LABELS.get(str(p.get("phase") or ""), str(p.get("phase") or ""))
+        st.info(
+            "🛡️ التحليل يعمل في الخلفية — آمن ضد تحديث الصفحة وإغلاق المتصفح.\n\n"
+            f"المرحلة الحالية: **{label}** · مضى **{int(elapsed // 60)} د** "
+            f"من ~{int(estimate // 60)} د متوقعة (تقدير من آخر تشغيل)"
+        )
+        st.progress(ratio, text=f"~{ratio * 100:.0f}٪ (تقدير زمني)")
+
+    _panel()
+
+
+def _render_analysis_outcome(state: AppState, prog: dict) -> None:
+    """نتيجة آخر تحليل خلفي (خلال 24 ساعة): خطأ واضح أو زر تحميل النتائج."""
+    import time as _time
+
+    import streamlit as st
+
+    if _time.time() - float(prog.get("finished_at") or 0) > 86_400:
+        return  # نتيجة قديمة — لا ضجيج
+    run_id = str(prog.get("run_id") or "")
+    if prog.get("error"):
+        if st.session_state.get("_bg_err_ack") != run_id:
+            st.error(f"❌ تعذّر التحليل الخلفي: {prog['error']}")
+            if st.button("حسناً — إخفاء", key="bg_err_ack_btn"):
+                st.session_state["_bg_err_ack"] = run_id
+                st.rerun()
+        return
+    if st.session_state.get("_loaded_analysis_run") == run_id:
+        return  # نتائج هذا التشغيل معروضة في هذه الجلسة أصلاً
+    summary = prog.get("summary") or {}
+    dur_min = int(float(prog.get("duration_sec") or 0) // 60)
+    balanced_txt = " · حفظ البيانات سليم ✅" if summary.get("balanced") else ""
+    st.success(f"✅ اكتمل تحليل في الخلفية ({dur_min} دقيقة){balanced_txt}")
+    if st.button("📥 عرض نتائج التحليل الجديد", type="primary",
+                 use_container_width=True, key="bg_load_results"):
+        state.sections = {}
+        state.missing_df = None
+        state.our_catalog = None
+        state.analysis_results = None
+        if state.restore_results():
+            st.session_state["_loaded_analysis_run"] = run_id
+            st.rerun()
+        else:
+            st.warning("تعذّر تحميل اللقطة الجديدة — أعد فتح التطبيق لعرضها.")
 
 
 def _render_summary(state: AppState) -> None:
@@ -490,7 +589,7 @@ def _render_banner(state: AppState) -> None:
 
 
 def _render_quick_stats(state: AppState) -> None:
-    """إحصائيات سريعة: إجمالي المنتجات، فرص الربح، التهديدات، المفقودات."""
+    """إحصائيات سريعة: المنتجات المُقارنة سعرياً (أعلى+أقل+موافق)، لا كامل الكتالوج."""
     import streamlit as st
 
     stats = price_stats_summary(state.sections)
@@ -500,7 +599,7 @@ def _render_quick_stats(state: AppState) -> None:
     accent = "#818CF8"
     cards = ""
     items = [
-        ("📦 إجمالي المنتجات", stats["total_products"], "#818CF8"),
+        ("📦 منتجات تمت مقارنتها", stats["total_products"], "#818CF8"),
         ("🔴 منتجات بسعر أعلى", stats["raise_count"], "#EF4444"),
         ("🟢 منتجات بسعر أقل", stats["lower_count"], "#10B981"),
         ("💰 متوسط الفرق", f"{stats['avg_gap']:,.0f} ر.س", "#F59E0B"),

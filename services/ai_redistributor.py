@@ -513,7 +513,7 @@ class AIRedistributor:
             return
 
         try:
-            from difflib import SequenceMatcher
+            from rapidfuzz import fuzz, process as rf_process
 
             our_names_col = None
             for col in ("المنتج", "product_name", "name"):
@@ -567,14 +567,12 @@ class AIRedistributor:
                         dedup_count += 1
                         continue
 
-                    # 2) مطابقة ضبابية (≥ 88%)
-                    best_ratio = 0.0
-                    for our_name in our_names_list[:500]:
-                        r = SequenceMatcher(None, name, our_name).ratio()
-                        if r > best_ratio:
-                            best_ratio = r
-                        if r >= 0.88:
-                            break
+                    # 2) مطابقة ضبابية (≥ 88%) — rapidfuzz على كامل الكتالوج، لا قصّ 500.
+                    #    القصّ السابق (our_names_list[:500]) كان يترك تكرارات ما بعد الـ500
+                    #    تُعرَض كـ«مفقود» ⇒ خطر إعادة إضافة منتج نملكه للمتجر الحيّ. extractOne
+                    #    بمستوى C يمسح كامل القائمة بسرعة أعلى من difflib المقصوص.
+                    _best = rf_process.extractOne(name, our_names_list, scorer=fuzz.ratio)
+                    best_ratio = (_best[1] / 100.0) if _best else 0.0
 
                     if best_ratio >= 0.88:
                         plan.moves.append(ProductMove(

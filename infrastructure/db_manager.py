@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -18,6 +19,8 @@ from typing import Any, Iterable, Iterator, Optional, Sequence
 from core.exceptions import RepositoryError
 
 _Params = Sequence[Any]
+
+logger = logging.getLogger(__name__)
 
 
 class DatabaseManager:
@@ -57,7 +60,14 @@ class DatabaseManager:
             ) from exc
         conn.row_factory = sqlite3.Row
         if self._wal:
-            conn.execute("PRAGMA journal_mode=WAL")
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.OperationalError as exc:
+                # قاعدة على قرص شبكي/للقراءة فقط قد ترفض WAL — نتابع بوضع اليومية الافتراضي
+                logger.warning(
+                    "تعذّر تفعيل WAL لقاعدة %s — متابعة بدون WAL: %s",
+                    self._db_path, exc,
+                )
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=30000")

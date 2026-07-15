@@ -596,7 +596,10 @@ class ScraperService:
         if not Path(self._db).exists():
             return []
         try:
-            con = sqlite3.connect(self._db)
+            # قراءة تحليلية فقط (كل مستدعيات _query هي SELECT) ⇒ mode=ro:
+            # لا تأخذ قفل كتابة على القاعدة الحيّة أثناء عرض الصفحة.
+            con = sqlite3.connect(
+                "file:" + str(self._db).replace("\\", "/") + "?mode=ro", uri=True)
             con.row_factory = sqlite3.Row
             try:
                 rows = con.execute(sql, params).fetchall()

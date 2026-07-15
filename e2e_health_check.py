@@ -129,8 +129,9 @@ def check_ai_mini_run() -> dict:
     review_df = pd.DataFrame()
     if snapshot_path.exists():
         try:
+            from ui.state_manager import _deserialize_snapshot
             with open(snapshot_path, "r", encoding="utf-8") as f:
-                snap = json.load(f)
+                snap = _deserialize_snapshot(json.load(f))
             sections = snap.get("sections", {})
             review_df = sections.get("review", pd.DataFrame())
             _info(f"Loaded review section: {len(review_df)} products")
@@ -243,8 +244,9 @@ def check_closed_loop() -> bool:
         return False
 
     try:
+        from ui.state_manager import _deserialize_snapshot
         with open(snapshot_path, "r", encoding="utf-8") as f:
-            snap = json.load(f)
+            snap = _deserialize_snapshot(json.load(f))
         sections = snap.get("sections", {})
         missing_df = snap.get("missing_df")
 

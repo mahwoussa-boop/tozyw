@@ -37,7 +37,7 @@ from utils.data_paths import get_data_db_path
 # ===== معلومات التطبيق =====
 APP_TITLE   = "نظام التسعير الذكي - مهووس"
 APP_NAME    = APP_TITLE
-APP_VERSION = "v30.0"
+APP_VERSION = "v4"
 APP_ICON    = "🧪"
 
 # ═══════════════════════════════════════════════════

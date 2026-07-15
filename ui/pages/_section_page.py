@@ -166,17 +166,25 @@ def _render_view(st: Any, view_items: pd.DataFrame, state: AppState,
         return
     accent = section_accent(section.value)
     show_price_action = section in _PRICE_ACTION_SECTIONS
-    from services.top_competitor_service import badge_for_name
+    is_excluded = section is SectionType.EXCLUDED
+    from services.top_competitor_service import badge_html_for_name
     from services.store_profile_service import store_badge_for_name
     for _, row in view_items.iterrows():
+        if is_excluded:
+            # القسم المستبعد لا تطابق فيه — الفرق معروض لكنه ليس مقارنة حقيقية.
+            st.markdown(
+                '<div style="color:#F59E0B;font-size:.8rem;font-weight:600;'
+                'margin:2px 0">⚠️ غير مطابق — للعرض فقط، ليست مقارنة حقيقية</div>',
+                unsafe_allow_html=True,
+            )
         render_row_arena(row, accent=accent)
-        # وسما التقييم (⭐ المنتج بالسوق · 🏪 المتجر) — عرض فقط، فارغ آمن.
-        _rate = badge_for_name(str(row.get("منتج_المنافس") or "")) if hasattr(row, "get") else ""
+        # وسما التقييم (⭐ المنتج بالسوق بارز بالنجوم · 🏪 المتجر) — عرض فقط، فارغ آمن.
+        _rate_html = badge_html_for_name(str(row.get("منتج_المنافس") or "")) if hasattr(row, "get") else ""
         _store = store_badge_for_name(str(row.get("المنافس") or "")) if hasattr(row, "get") else ""
-        if _rate or _store:
+        if _rate_html or _store:
             import streamlit as st
-            if _rate:
-                st.caption(_rate)
+            if _rate_html:
+                st.markdown(_rate_html, unsafe_allow_html=True)
             if _store:
                 st.caption(_store)
         if show_price_action:
@@ -222,6 +230,22 @@ def _priority_sorted_cached(df: pd.DataFrame, key: str) -> pd.DataFrame:
         return df
 
 
+def reset_page_on_filter_change(key: str, filters: Any) -> None:
+    """يصفّر ترقيم القسم عند تغيّر أي فلتر — وإلا بقي المستخدم على صفحة فارغة.
+
+    يقارن بصمة الفلاتر (repr لـdataclass مجمّدة) بالمحفوظة في session_state؛
+    أول عرض يسجّل البصمة فقط دون تصفير (حفاظاً على أي حالة مستعادة).
+    """
+    import streamlit as st
+
+    sig = repr(filters)
+    sig_key = f"{key}_filters_sig"
+    prev = st.session_state.get(sig_key)
+    st.session_state[sig_key] = sig
+    if prev is not None and prev != sig:
+        st.session_state[f"{key}_page"] = 1
+
+
 def render_section_page(
     state: AppState,
     sections: dict[str, pd.DataFrame],
@@ -252,9 +276,6 @@ def render_section_page(
             st.info("لا منتجات في هذا القسم")
         return
 
-    # ── شريط التحكم اللاصق (إحصائيات + شفافية — HTML مدمج زجاجي) ──
-    st.markdown(_build_ctrl_html(df, state, section), unsafe_allow_html=True)
-
     # ── فلاتر مدمجة أفقياً (بحث + ماركة + جنس في صف، متقدم في popover) ──
     filters = render_filter_bar(df, key)
     view_df = apply_filters(df, filters)
@@ -262,8 +283,12 @@ def render_section_page(
     if filters.availability != "الكل":  # فلتر التوفّر (نفذت/متوفر) عبر روابط المنافسين
         from ui.components.comparison_card import _oos_links
         view_df = filter_by_availability(view_df, filters.availability, _oos_links())
+    # ── شريط التحكم اللاصق (إحصائيات + شفافية) — بعد الفلاتر ليتفاعل معها ──
+    # view_df لا visible_df: يُبقي صفوف المخفي/المعالَج داخل الحساب وإلا صفر عدّاد الشفافية دائماً.
+    st.markdown(_build_ctrl_html(view_df, state, section), unsafe_allow_html=True)
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
     # (شرائح الفلاتر النشطة تُعرض الآن داخل render_filter_bar نفسه)
+    reset_page_on_filter_change(key, filters)
 
     as_table = st.toggle("📋 عرض كجدول", key=f"{key}_table")
     page = int(st.session_state.get(f"{key}_page", 1))

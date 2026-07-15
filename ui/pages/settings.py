@@ -266,7 +266,8 @@ def render(state: AppState, *, container: Optional[Any] = None) -> None:
     st.subheader("📊 معلومات النظام")
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("الإصدار", "v30.0")
+        from config import APP_VERSION
+        st.metric("الإصدار", APP_VERSION)
     with c2:
         import sys
         st.metric("بايثون", f"{sys.version_info.major}.{sys.version_info.minor}")

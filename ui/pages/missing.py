@@ -147,7 +147,9 @@ def _competitor_presence(force: bool = False) -> dict:
     try:
         import sqlite3
         import utils.db_manager as _dbm
-        conn = sqlite3.connect(_dbm.DB_PATH)
+        # قراءة تحليلية فقط ⇒ mode=ro (لا تأخذ قفل كتابة على القاعدة الحيّة أثناء العرض).
+        conn = sqlite3.connect(
+            "file:" + str(_dbm.DB_PATH).replace("\\", "/") + "?mode=ro", uri=True)
         try:
             # COUNT(*) == COUNT(DISTINCT competitor) لأن UNIQUE(competitor, norm_name)
             # يمنع تكرار المنافس لنفس norm_name — لكنه أسرع ~26× (يستخدم فهرس norm_name).

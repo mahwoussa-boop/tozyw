@@ -30,6 +30,14 @@ SKIP_NAMES = {"pricing_cache.json", "missing_cache.json", "match_cache_v22.db",
 DB_FILES = {"pricing_v18.db", "perfume_pricing.db"}
 
 
+def _is_secret(name: str) -> bool:
+    """ملفات أسرار حيّة — لا تخرج أبداً في حزمة منقولة (توكن سلة بصلاحية الكتابة،
+    مفاتيح Gemini/OpenRouter/Algolia). يُبقى قالبا `.example` لأنهما آمنان ومفيدان."""
+    if name == "secrets.toml":
+        return True
+    return name.startswith(".env") and not name.endswith(".example")
+
+
 def _skip(rel: str) -> bool:
     parts = Path(rel).parts
     for d in SKIP_DIRS:
@@ -37,6 +45,8 @@ def _skip(rel: str) -> bool:
         if parts[:len(dp)] == dp:
             return True
     name = Path(rel).name
+    if _is_secret(name):
+        return True
     return name in SKIP_NAMES or rel.endswith(SKIP_SUFFIX)
 
 
@@ -67,6 +77,11 @@ def main() -> int:
                 total += src.stat().st_size
 
     print(f"ملفات عادية: {len(files)} · قواعد: {len(dbs)} · الحجم الخام ~{total/1024**2:,.0f}MB")
+    # شبكة أمان تفشل-مغلقة: لو تسلّل ملف سرّ رغم _skip، أحبِط بدل شحن التوكنات الحيّة.
+    leaked = [rel for _, rel in files if _is_secret(Path(rel).name)]
+    if leaked:
+        print(f"⛔ إحباط: ملفات أسرار في الحزمة — {leaked}", file=sys.stderr)
+        return 2
     tmp_dbs = []
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for src, rel in files:
@@ -82,6 +97,7 @@ def main() -> int:
 
     size = OUT.stat().st_size
     print(f"\n✅ أُنشئت النسخة المحمولة:\n   {OUT}\n   الحجم: {size/1024**2:,.1f}MB")
+    print("🔒 استُثنيت ملفات الأسرار (.env / secrets.toml) — لا توكنات في الحزمة.")
     print("على الجهاز الآخر: فُكّ الضغط → شغّل «تشغيل-مهووس.bat» (يثبّت كل شيء ويفتح المنفذ).")
     return 0
 

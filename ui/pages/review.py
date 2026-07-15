@@ -24,15 +24,18 @@ from conf.constants import (
     COL_OUR_PRICE,
 )
 from core.enums import ActionType, SectionType
+from services.monitoring.data_quality import DataQualityScorer
 from ui.components.action_bar import render_action_bar
 from ui.components.comparison_card import render_row_arena
 from ui.components.criticality import criticality_counts, filter_by_criticality
 from ui.components.filter_bar import apply_filters, render_filter_bar
 from ui.components.page_header import render_page_header, section_accent
 from ui.components.pagination import paginate, render_pagination
+from ui.components.product_card import parse_competitor_details
 from ui.components.status_badge import section_badge
 from ui.pages._section_page import (
     _build_ctrl_html,
+    reset_page_on_filter_change,
     section_dataframe,
     visible_dataframe,
 )
@@ -49,6 +52,22 @@ def _safe_get(row: Any, col: str, default: Any = "") -> Any:
         val = row.get(col, default)
         return default if val is None or str(val) == "nan" else val
     return default
+
+
+_outlier_scorer = DataQualityScorer()
+
+
+def has_outlier_competitor_price(row: Any) -> bool:
+    """هل أحد أسعار منافسي هذا المنتج شاذ إحصائياً؟ (خالص)
+
+    يمرّر أسعار منافسي الصف نفسه إلى ``detect_price_outliers``
+    (z-score > 2) — تنبيه بصري فقط، القرار يبقى للمستخدم.
+    """
+    prices = [d["price"] for d in parse_competitor_details(row) if d.get("price")]
+    if len(prices) < 3:
+        return False
+    mini_df = pd.DataFrame({"السعر": prices})
+    return bool(_outlier_scorer.detect_price_outliers(mini_df, z_threshold=2.0))
 
 
 def decide_target_section(row: Any) -> str:
@@ -282,14 +301,15 @@ def render(
             st.info("لا منتجات في هذا القسم")
         return
 
-    # ── شريط التحكم اللاصق ──
-    st.markdown(_build_ctrl_html(df, state, section), unsafe_allow_html=True)
-
     # ── فلاتر ──
     filters = render_filter_bar(df, key)
     view_df = apply_filters(df, filters)
     view_df = filter_by_criticality(view_df, filters.criticality)
+    # ── شريط التحكم اللاصق (إحصائيات + شفافية) — بعد الفلاتر ليتفاعل معها ──
+    # view_df لا visible_df: يُبقي صفوف المخفي/المعالَج داخل الحساب وإلا صفر عدّاد الشفافية دائماً.
+    st.markdown(_build_ctrl_html(view_df, state, section), unsafe_allow_html=True)
     visible_df, _ = visible_dataframe(view_df, state, COL_OUR_NAME)
+    reset_page_on_filter_change(key, filters)
 
     as_table = st.toggle("📋 عرض كجدول", key=f"{key}_table")
     page = int(st.session_state.get(f"{key}_page", 1))
@@ -305,12 +325,16 @@ def render(
     if as_table:
         from ui.pages._section_page import table_columns
         cols = table_columns(view.items)
-        st.dataframe(
-            view.items[cols] if cols else view.items,
-            hide_index=True, width="stretch",
-        )
+        display = (view.items[cols] if cols else view.items).copy()
+        display.insert(0, "⚠️ شذوذ", view.items.apply(
+            lambda r: "⚠️" if has_outlier_competitor_price(r) else "", axis=1,
+        ))
+        st.dataframe(display, hide_index=True, width="stretch")
     else:
         for original_idx, row in view.items.iterrows():
+            if has_outlier_competitor_price(row):
+                st.warning("⚠️ سعر منافس شاذ إحصائياً بين أسعار منافسي هذا "
+                           "المنتج — راجع الأسعار قبل الحسم")
             render_row_arena(row, accent=accent)
             _render_review_actions(
                 row, original_idx, state,
