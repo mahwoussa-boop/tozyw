@@ -86,6 +86,7 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
         return {"success": False, "message": "❌ Webhook URL غير محدد",
                 "status_code": 0, "body": "", "state": "failed", "product_id": None}
     # ── السياج الظِّلّي (م2): تدوين فقط — لا يغيّر السعر ولا يمنع الإرسال ──
+    blocked_low_price: list = []
     try:
         from services.pricing_shadow import record_shadow
         if isinstance(payload, dict):
@@ -93,13 +94,23 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
                           path="helper")
     except Exception:
         pass
+    # ── أرضية خطأ الكشط (أ2): يحجز سعراً < 50% من وسيط السوق للمراجعة ──
+    if isinstance(payload, dict):
+        from services.send_floor_guard import split_below_floor
+        env_key = "products" if "products" in payload else "data"
+        if env_key in payload:
+            payload[env_key], blocked_low_price = split_below_floor(payload[env_key])
+            if not payload[env_key]:
+                return {"success": True, "message": "📭 لا عناصر بعد أرضية الأسعار",
+                        "status_code": 0, "body": "", "state": "blocked_low_price",
+                        "product_id": None, "blocked_low_price": blocked_low_price}
     try:
         headers = {"Content-Type": "application/json"}
         resp = requests.post(url, json=payload, headers=headers, timeout=TIMEOUT)
         body = (getattr(resp, "text", "") or "")[:1000]
         http_ok = resp.status_code in (200, 201, 202, 204)
         outcome = parse_webhook_result(http_ok, resp.status_code, body)
-        return {
+        result = {
             "success": http_ok and outcome["state"] != "failed",
             "message": outcome["message"],
             "status_code": resp.status_code,
@@ -107,6 +118,9 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
             "state": outcome["state"],
             "product_id": outcome["product_id"],
         }
+        if blocked_low_price:
+            result["blocked_low_price"] = blocked_low_price
+        return result
     except requests.exceptions.Timeout:
         return {"success": False, "message": "❌ انتهت مهلة الاتصال (Timeout)",
                 "status_code": 0, "body": "", "state": "failed", "product_id": None}
@@ -700,10 +714,23 @@ def send_price_updates(products: List[Dict]) -> Dict:
                 len(valid_products), _no_count, len(valid_products))
     result = _post_to_webhook(WEBHOOK_UPDATE_PRICES, payload)
 
+    # ── أرضية خطأ الكشط (أ2): استبعاد ما حجزه الظلّ قبل التدوين — لا سعر محجوز
+    # يدخل send_log كـ«مُرسَل» (المقياس الرقمي للوحدة يعتمد على نظافة send_log).
+    def _item_key(_d: dict) -> str:
+        return str(_d.get("NO") or _d.get("product_id") or "")
+
+    _blocked_keys = {
+        k for _b in result.get("blocked_low_price", []) if (k := _item_key(_b))
+    }
+    _sent_products = [
+        p for p in valid_products
+        if not (_item_key(p) and _item_key(p) in _blocked_keys)
+    ]
+
     # ── تدوين الإرسال (صف لكل منتج — العمود الفقري للتغذية الراجعة) ────────
     try:
         from utils.send_log import log_send
-        for _vp in valid_products:
+        for _vp in _sent_products:
             log_send("update",
                      sku=str(_vp.get("NO") or _vp.get("product_id") or ""),
                      product_name=str(_vp.get("name", "")),
@@ -711,6 +738,12 @@ def send_price_updates(products: List[Dict]) -> Dict:
                      http_status=result.get("status_code", 0),
                      success=result.get("success", False),
                      response_excerpt=result.get("message", ""))
+        for _bp in result.get("blocked_low_price", []):
+            log_send("update",
+                     sku=str(_bp.get("NO") or _bp.get("product_id") or ""),
+                     product_name=str(_bp.get("name", "")),
+                     success=False,
+                     response_excerpt=str(_bp.get("blocked_reason", "blocked_low_price"))[:200])
     except Exception as _e:
         logger.warning("تعذّر تدوين إرسال الأسعار: %s", _e)
 
