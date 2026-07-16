@@ -52,6 +52,20 @@ _clean_import_test.py
 /[0-9][0-9][0-9][0-9]
 /[0-9][0-9][0-9][0-9][0-9]
 
+# حطام الجولة 2 (نفس السبب المجهول، جذر المستودع فقط): أجزاء type-hints/f-strings مقطوعة
+# تسرّبت كأسماء ملفات عبر عدة worktrees وجلسات (رُصدت فعلياً: bool, dict[str, taxonomy-leaf,
+# {len(rep)}, 70%). لا حل جذري بعد — نفس البوابة البريئة أعلاه؛ هذه وقاية إضافية فقط.
+/bool
+/dict\[*
+/list\[*
+/str\[*
+/int\[*
+/float\[*
+/Optional\[*
+/taxonomy-leaf
+/{*
+/*%
+
 # OS
 .DS_Store
 Thumbs.db
