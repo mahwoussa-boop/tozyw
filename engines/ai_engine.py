@@ -11,7 +11,7 @@ engines/ai_engine.py v26.0 — خبير مهووس الكامل
 ✅ v26.0: بحث أشمل في المتاجر السعودية مع تحليل JSON دقيق
 """
 import os
-import requests, json, re, time, traceback, random
+import requests, json, re, random
 from urllib.parse import urljoin
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -29,7 +29,6 @@ except ImportError:
 _GM  = GEMINI_MODEL  # نموذج Gemini — يُقرأ من config.py
 _GU  = f"https://generativelanguage.googleapis.com/v1beta/models/{_GM}:generateContent"
 _OR  = "https://openrouter.ai/api/v1/chat/completions"
-_CO  = "https://api.cohere.ai/v1/generate"
 
 
 def _build_resilient_session(total_retries: int = 0, pool_connections: int = 4, pool_maxsize: int = 10) -> requests.Session:
@@ -62,22 +61,6 @@ def _build_resilient_session(total_retries: int = 0, pool_connections: int = 4, 
 _GEMINI_SESSION = _build_resilient_session(pool_connections=4, pool_maxsize=6)
 _OPENROUTER_SESSION = _build_resilient_session(pool_connections=4, pool_maxsize=4)
 _COHERE_SESSION = _build_resilient_session(pool_connections=4, pool_maxsize=4)
-_OG_SESSION = _build_resilient_session(pool_connections=4, pool_maxsize=8)
-
-_OG_USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
-]
-
-_OG_PATTERNS = [
-    r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
-    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
-    r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']',
-    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']twitter:image["\']',
-]
 
 # ── سجل الأخطاء الأخيرة (يُعرض في صفحة التشخيص) ─────────────────────────
 _LAST_ERRORS: list = []
@@ -781,10 +764,15 @@ def fetch_fragrantica_info(product_name):
     txt = _call_gemini(prompt, grounding=True)
     grounded = bool(txt)                       # نجح البحث المؤرَّض (Grounding)؟
     if not txt:
-        # احتياطي بلا تأريض: النوتات من ذاكرة النموذج ⇒ ثقة منخفضة (قد تُلفَّق).
+        # احتياطي 1 بلا تأريض: النوتات من ذاكرة النموذج ⇒ ثقة منخفضة (قد تُلفَّق).
         # نُبقيه لئلا يبقى المنتج بلا أي بيانات، لكن نَسِمه `_grounded=False`
         # ليُعلّمه الحارس للمراجعة بدل نشره صامتاً.
         txt = _call_gemini(prompt)
+    if not txt:
+        # احتياطي 2: OpenRouter (مفتاح متوفّر) — يرفع تغطية النفحات للعطور النيش
+        # التي لا يجدها تأريض Gemini. كذلك ذاكرة نموذج ⇒ يبقى `_grounded=False`
+        # فيحجزه حارس البوابة (assess_notes_quality) للمراجعة قبل النشر (لا اختلاق صامت).
+        txt = _call_openrouter(prompt)
     if not txt: return {"success":False}
 
     data = _parse_json(txt)
@@ -1487,15 +1475,6 @@ def _find_catalog_file(salla_filename: str, fallback_filename: str) -> tuple[str
     return get_catalog_data_path(fallback_filename), False
 
 
-def _resolve_catalog_paths() -> tuple[str, str]:
-    """يحدد مسار brands.csv و categories.csv عبر data_paths (ملفات احتياطية)."""
-    from utils.data_paths import get_catalog_data_path
-    return (
-        get_catalog_data_path(BRANDS_CSV_FILE),
-        get_catalog_data_path(CATEGORIES_CSV_FILE),
-    )
-
-
 def _build_brands_list() -> str:
     """
     يبني قائمة الماركات بأولوية: ملف سلة الرسمي → الملف الاحتياطي.
@@ -1895,76 +1874,3 @@ def extract_product(text: str) -> dict:
             return defaults
 
     return defaults
-
-
-def fetch_og_image_url(url: str) -> str:
-    """
-    يجلب رابط صورة Open Graph (og:image) من أي صفحة ويب.
-    يستخدم Session مشتركة مع تناوب User-Agent وتقليل الطلبات المكلفة.
-    يدعم og:image و twitter:image والروابط النسبية.
-    """
-    if not url or not str(url).strip().startswith("http"):
-        return ""
-
-    target_url = url.strip()
-    _headers = {
-        "User-Agent": random.choice(_OG_USER_AGENTS),
-        "Accept-Language": "ar,en;q=0.9",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Encoding": "gzip, deflate, br",
-        "DNT": "1",
-        "Connection": "keep-alive",
-        "Upgrade-Insecure-Requests": "1",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-    }
-
-    for attempt in range(2):
-        verify_ssl = (attempt == 0)
-        try:
-            r = _OG_SESSION.get(
-                target_url,
-                headers=_headers,
-                timeout=12,
-                allow_redirects=True,
-                verify=verify_ssl,
-            )
-            if r.status_code == 403:
-                _log_err("fetch_og_image_url", f"محظور (403) من {target_url[:60]}")
-                return ""
-            if r.status_code == 429:
-                _log_err("fetch_og_image_url", f"Rate Limit (429) من {target_url[:60]}")
-                return ""
-            if r.status_code != 200:
-                _log_err("fetch_og_image_url", f"HTTP {r.status_code} من {target_url[:60]}")
-                return ""
-
-            html = r.text
-            for pat in _OG_PATTERNS:
-                m = re.search(pat, html, re.IGNORECASE)
-                if m:
-                    img = m.group(1).strip()
-                    if img.startswith("//"):
-                        return "https:" + img
-                    if img.startswith("/"):
-                        return urljoin(target_url, img)
-                    if img.startswith("http"):
-                        return img
-            return ""
-        except requests.exceptions.SSLError:
-            if attempt == 0:
-                continue
-            _log_err("fetch_og_image_url", f"SSL Error نهائي من {target_url[:60]}")
-            return ""
-        except requests.exceptions.Timeout:
-            _log_err("fetch_og_image_url", f"Timeout (12s) من {target_url[:60]}")
-            return ""
-        except requests.exceptions.ConnectionError as e:
-            _log_err("fetch_og_image_url", f"Connection Error من {target_url[:60]}: {str(e)[:60]}")
-            return ""
-        except Exception as _e:
-            _log_err("fetch_og_image_url", f"فشل جلب OG image من {target_url[:60]}: {str(_e)[:80]}")
-            return ""
-
-    return ""

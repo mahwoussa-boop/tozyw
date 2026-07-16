@@ -21,9 +21,6 @@ from infrastructure.db_manager import DatabaseManager
 # نموذج البيانات
 # ──────────────────────────────────────────────────────────────
 
-_VALID_ACTION_TYPES = frozenset({"price_update", "new_product", "redistribution"})
-
-
 @dataclass
 class RollbackSnapshot:
     """لقطة كاملة لعملية تسعير واحدة قبل وبعد التنفيذ.

@@ -93,11 +93,6 @@ def normalize_key(name: str) -> str:
     return s.strip()
 
 
-def _names_are_same(a: str, b: str) -> bool:
-    """مقارنة سريعة بالـ normalize_key — بدون fuzzy."""
-    return bool(normalize_key(a) == normalize_key(b))
-
-
 # ══════════════════════════════════════════════════════════════════════════
 #  BrandManager — Singleton thread-safe
 # ══════════════════════════════════════════════════════════════════════════
