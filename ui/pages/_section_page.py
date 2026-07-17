@@ -134,6 +134,15 @@ def _build_ctrl_html(df: pd.DataFrame, state: AppState, section: SectionType) ->
             f'<span class="st-i" style="color:#EF4444">🔴 <b>{cc["🔴 حرج"]:,}</b> حرج</span>'
             f'<span class="st-i" style="color:#F59E0B">🟡 <b>{cc["🟡 متوسط"]:,}</b> متوسط</span>'
         )
+    movers_html = ""
+    if section is SectionType.PRICE_RAISE:
+        try:
+            from services.priority_engine import movers_count
+            _n_movers = movers_count(df)
+            if _n_movers > 0:
+                movers_html = f'<span class="st-i" style="color:#8B5CF6">⚡ <b>{_n_movers:,}</b> تحرّكات اليوم</span>'
+        except Exception:
+            pass
     return (
         f'<div class="mhw-ctrl" style="--ac:{accent}">'
         f'<div class="st-row">'
@@ -142,6 +151,7 @@ def _build_ctrl_html(df: pd.DataFrame, state: AppState, section: SectionType) ->
         f'<span class="st-i">↓ <b>{s["min"]:,.0f}</b> ر.س</span>'
         f'<span class="st-i">↑ <b>{s["max"]:,.0f}</b> ر.س</span>'
         f'{crit_html}'
+        f'{movers_html}'
         f'<span class="st-tr">👁️ {tc["shown"]:,} معروض · '
         f'{tc["hidden"]:,} مخفي · {tc["processed"]:,} معالَج</span>'
         f'</div></div>'
@@ -172,6 +182,10 @@ def _render_view(st: Any, view_items: pd.DataFrame, state: AppState,
                 unsafe_allow_html=True,
             )
         render_row_arena(row, accent=accent)
+        # سطر سبب الأولوية (قسم سعر أعلى فقط، عناصر تجاوزت بوّابة اليقين) — عرض فقط.
+        _reason = str(row.get("_سبب_الأولوية") or "") if hasattr(row, "get") else ""
+        if _reason:
+            st.caption(f"⚡ {_reason}")
         # وسما التقييم (⭐ المنتج بالسوق بارز بالنجوم · 🏪 المتجر) — عرض فقط، فارغ آمن.
         _rate_html = badge_html_for_name(str(row.get("منتج_المنافس") or "")) if hasattr(row, "get") else ""
         _store = store_badge_for_name(str(row.get("المنافس") or "")) if hasattr(row, "get") else ""
@@ -202,11 +216,14 @@ def _handle_bulk(
 
 
 
-def _priority_sorted_cached(df: pd.DataFrame, key: str) -> pd.DataFrame:
+def _priority_sorted_cached(df: pd.DataFrame, key: str, section: SectionType | None = None) -> pd.DataFrame:
     """يرتّب القسم «الأهم أولاً» مرّة لكل (قسم، حجم) ويُخبّئ الناتج في session_state.
 
-    الفرز (عدد المنافسين الأرخص منّا تنازلياً) يفكّ تفاصيل منافسي كل صفّ، فيُحسب
-    **مرّة** لا كل تفاعل. عرض فقط — لا يمسّ ``state.sections``. أي خطأ ⇒ df كما هو.
+    الفرز الافتراضي (عدد المنافسين الأرخص منّا تنازلياً) يفكّ تفاصيل منافسي كل
+    صفّ، فيُحسب **مرّة** لا كل تفاعل. لقسم «سعر أعلى» تحديداً يُستخدم محرك
+    الأولوية الأغنى (``services.priority_engine.urgency_sorted``: الأثر المالي ×
+    يقين الطلب × ثقة المصدر ببوابة يقين) — بقية الأقسام بلا تغيير. عرض فقط —
+    لا يمسّ ``state.sections``. أي خطأ ⇒ df كما هو.
     """
     try:
         import streamlit as st
@@ -217,7 +234,11 @@ def _priority_sorted_cached(df: pd.DataFrame, key: str) -> pd.DataFrame:
         cached = st.session_state.get(cache_key)
         if isinstance(cached, pd.DataFrame) and len(cached) == len(df):
             return cached
-        out = priority_sorted(df)
+        if section is SectionType.PRICE_RAISE:
+            from services.priority_engine import urgency_sorted
+            out = urgency_sorted(df)
+        else:
+            out = priority_sorted(df)
         st.session_state[cache_key] = out
         return out
     except Exception:
@@ -260,7 +281,7 @@ def render_section_page(
     df = section_dataframe(safe_sections, section)
     # ── ترتيب «الأهم أولاً» (طلب المالك): الأكثر منافسين أرخص منّا في القمة ──
     # مُخبّأ لكل (قسم، حجم) لتفادي إعادة الحساب كل تفاعل؛ عرض فقط لا يمسّ المصدر.
-    df = _priority_sorted_cached(df, key)
+    df = _priority_sorted_cached(df, key, section)
     render_page_header(section_badge(section)[0], section=section, count=len(df))
     if df.empty:
         if state.analysis_results is None:

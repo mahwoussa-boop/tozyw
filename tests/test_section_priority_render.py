@@ -4,12 +4,13 @@
 يحرس تعديل الغلاف المشترك render_section_page (إدراج _priority_sorted_cached):
 الصفحة تُقلع، والفرز يُطبَّق (يظهر مفتاح كاش الترتيب في session_state)."""
 import json
+import sqlite3
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from ui.state_manager import AppState
-from conf.constants import COL_OUR_PRICE, COL_COMP_DETAILS
+from conf.constants import COL_OUR_PRICE, COL_COMP_DETAILS, COL_COMP_NAME, COL_COMP_PRICE
 
 
 def _prod(name, our_price, comp_prices):
@@ -72,3 +73,48 @@ def test_price_section_shows_product_rating_badge(monkeypatch):
     assert "250 تقييم بالسوق" in markdowns          # تقييم المنتج (بارز بالنجوم)
     captions = " ".join(c.value for c in at.caption)
     assert "تقييم المتجر ★4.9" in captions          # تقييم المتجر تحت اسم المتجر
+
+
+def test_price_raise_shows_urgency_reason_and_movers_bar(tmp_path, monkeypatch):
+    """محرك الأولوية (وحدة ج4 MVP): عنصر تجاوز بوّابة اليقين يظهر بسطر سبب حقيقي
+    + شريط «⚡ تحرّكات اليوم» يعدّه — معاينة حيّة كاملة لا مجرّد «لا استثناء»."""
+    import services.priority_engine as pe
+
+    db = str(tmp_path / "t.db")
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE product_priority_scores (norm_name TEXT PRIMARY KEY, "
+        "demand_certainty REAL, source_trust REAL, rating_up_events INTEGER, rebuilt_at TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO product_priority_scores VALUES "
+        "('عطر ساخن يقين كامل', 1.0, 1.0, 6, datetime('now'))"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(pe, "_default_db", lambda: db)
+
+    s = AppState()
+    s.sections = {"price_raise": pd.DataFrame([
+        {  # عالي اليقين — يجب أن يتصدّر بسطر سبب ظاهر
+            "المنتج": "منتجنا الساخن", COL_OUR_PRICE: 150,
+            COL_COMP_PRICE: 100, COL_COMP_NAME: "عطر ساخن يقين كامل",
+            COL_COMP_DETAILS: "[]",
+        },
+        {  # بلا إشارة طلب (غائب عن الكاش) — يبقى بلا سطر سبب
+            "المنتج": "منتج عادي", COL_OUR_PRICE: 150,
+            COL_COMP_PRICE: 90, COL_COMP_NAME: "منتج لا إشارة له",
+            COL_COMP_DETAILS: "[]",
+        },
+    ])}
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["_app_state_v2"] = s
+    at.session_state["nav_page"] = "🔴 سعر أعلى"
+    at.run()
+    assert not at.exception, list(at.exception)
+
+    captions = " ".join(c.value for c in at.caption)
+    assert "أغلى بـ50 ر.س" in captions              # سطر السبب الحقيقي ظهر فعلاً
+    assert "طلب متزايد (6 تقييماً" in captions
+    markdowns = " ".join(m.value for m in at.markdown)
+    assert "تحرّكات اليوم" in markdowns              # شريط «⚡» في رأس القسم

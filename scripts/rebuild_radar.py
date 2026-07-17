@@ -72,6 +72,15 @@ def main(check_only: bool = False) -> int:
     if n <= 0:
         print("  ⚠️ أُرجِع 0 — الكاش القديم محفوظ (تراجع ذرّي). راجِع السجل.")
         return 1
+
+    # كاش أولوية «سعر أعلى» — ثانوي، لا يُفشل السكربت (الرادار هو الغرض الأساسي هنا).
+    try:
+        from services.priority_engine import rebuild_product_priority_scores
+        _np = rebuild_product_priority_scores(db_path)
+        print(f"  ⚡ كاش أولوية سعر أعلى: أُرجِع={_np}")
+    except Exception as exc:
+        print(f"  ⚠️ كاش الأولوية تعذّر (تجاهل، ثانوي): {exc}")
+
     print("  ✅ اكتمل تحديث الرادار.")
     return 0
 
