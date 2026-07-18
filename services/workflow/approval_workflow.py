@@ -22,11 +22,6 @@ from infrastructure.db_manager import DatabaseManager
 # نماذج البيانات
 # ──────────────────────────────────────────────────────────────
 
-_VALID_CONDITIONS = frozenset({"price_change_pct", "confidence", "brand", "amount"})
-_VALID_OPERATORS = frozenset({"gt", "lt", "gte", "lte", "eq", "in"})
-_VALID_LEVELS = frozenset({"auto", "manager", "director"})
-_VALID_STATUSES = frozenset({"pending", "approved", "rejected", "expired"})
-
 # ترتيب المستويات من الأدنى إلى الأعلى
 _LEVEL_PRIORITY: dict[str, int] = {"auto": 0, "manager": 1, "director": 2}
 

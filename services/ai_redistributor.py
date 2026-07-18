@@ -20,7 +20,6 @@ from typing import Callable, Optional
 import pandas as pd
 
 from infrastructure.ai_decisions_repo import AIDecision, AIDecisionRepository
-from services.ai_router_service import AIRouterService
 from services.ai_service import AIService
 
 logger = logging.getLogger(__name__)
@@ -134,7 +133,6 @@ class AIRedistributor:
         self._threshold = confidence_threshold
         self._batch_size = batch_size
         self._max_per_section = max_per_section
-        self._router = AIRouterService(ai_service, confidence_threshold)
 
     # ── المرحلة 1: بناء الخطة (Dry-Run) ──────────────────────────────
 

@@ -507,6 +507,18 @@ class ScraperService:
                     )
                 except Exception as exc:
                     logger.warning("تحديث تقييم المتاجر فشل (تجاهل): %s", exc)
+                # ── كاش أولوية «سعر أعلى» (يقين الطلب+ثقة المصدر) — بعد تقييم المتاجر
+                #    مباشرة كي يقرأ trust_score طازجاً، نهاية الجولة، تجاهل الخطأ ──
+                try:
+                    from services.priority_engine import rebuild_product_priority_scores
+                    _t0 = time.time()
+                    _np = rebuild_product_priority_scores()
+                    logger.info(
+                        "⚡ كاش أولوية سعر أعلى (نهاية الجولة): %d صفّ في %.0fs",
+                        _np, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("إعادة بناء كاش الأولوية فشلت (تجاهل): %s", exc)
                 # ── اكتشاف متاجر عطور جديدة (🔎) — نهاية الجولة، تجاهل الخطأ ──
                 try:
                     from services.store_discovery_service import refresh_discovered_stores
