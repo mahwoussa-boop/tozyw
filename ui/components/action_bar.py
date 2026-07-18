@@ -80,9 +80,11 @@ def send_in_batches(
     total = len(products)
     sent = failed = 0
     errors: list[str] = []
+    blocked_low_price: list = []  # أ2: عناصر حجزها send_floor_guard — لا فشل ولا إرسال
     for index, chunk in enumerate(chunks):
         ok = False
         last_err = ""
+        res: dict[str, Any] = {}
         for attempt in range(1, max_retries + 1):
             try:
                 res = service.post_to_make(url, chunk, envelope=envelope)
@@ -94,11 +96,14 @@ def send_in_batches(
             except Exception as exc:
                 ok = False
                 last_err = str(exc)
+                res = {}
             if ok:
                 break
             if attempt < max_retries:
                 sleep(2 * attempt)
-        sent += len(chunk) if ok else 0
+        _blocked = res.get("blocked_low_price", []) or []
+        blocked_low_price.extend(_blocked)
+        sent += (len(chunk) - len(_blocked)) if ok else 0
         failed += 0 if ok else len(chunk)
         if not ok and last_err:
             errors.append(last_err)
@@ -109,6 +114,7 @@ def send_in_batches(
     return {
         "success": sent > 0, "sent": sent, "failed": failed,
         "total": total, "errors": errors[:5],
+        "blocked_low_price": blocked_low_price,
     }
 
 
@@ -234,8 +240,15 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
                 except Exception:
                     pass  # لا انهيار على صف فاسد
             state.persist_results()
-    else:
+    elif result["failed"]:
         st.error(f"❌ فشل الإرسال ({result['failed']} منتجاً)")
+    # أ2: عدّاد ما حجزه send_floor_guard (سعر < 50% من وسيط السوق) — لا فشل ولا صمت.
+    _blocked = result.get("blocked_low_price") or []
+    if _blocked:
+        st.warning(
+            f"🛡️ حُجز {len(_blocked)} منتجاً عن الإرسال — سعره أقل من 50% من وسيط "
+            "السوق (احتمال خطأ كشط) — راجعه يدوياً قبل الإرسال."
+        )
     # إظهار سبب الرفض الحقيقي من Make (response.text) بدل الصمت.
     if result.get("errors"):
         st.error("سبب الرفض من Make: " + " | ".join(result["errors"]))

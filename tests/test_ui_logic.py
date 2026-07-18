@@ -278,6 +278,7 @@ def test_send_in_batches_aggregates() -> None:
     )
     assert out == {
         "success": True, "sent": 5, "failed": 0, "total": 5, "errors": [],
+        "blocked_low_price": [],
     }
     assert [len(c) for c in svc.calls] == [2, 2, 1]
     assert svc.envelopes == ["products", "products", "products"]  # المظروف الافتراضي
@@ -291,6 +292,7 @@ def test_send_in_batches_retries_then_fails() -> None:
     )
     assert out == {
         "success": False, "sent": 0, "failed": 2, "total": 2, "errors": ["500"],
+        "blocked_low_price": [],
     }
     assert len(svc.calls) == 3
 
@@ -302,6 +304,25 @@ def test_send_in_batches_threads_envelope() -> None:
         svc, "http://x", [1], batch_size=5, sleep=lambda _s: None, envelope="data",
     )
     assert svc.envelopes == ["data"]
+
+
+class _FloorGuardStubService:
+    """خدمة وهمية تحاكي send_floor_guard: تحجز عنصراً واحداً من كل دفعة ناجحة."""
+
+    def post_to_make(self, url: str, products: list, *, envelope: str = "products") -> dict:
+        blocked = [products[0]] if products else []
+        return {"success": True, "status_code": 200, "blocked_low_price": blocked}
+
+
+def test_send_in_batches_surfaces_blocked_low_price() -> None:
+    # أ2: العناصر المحجوزة (send_floor_guard) تُجمَع في الناتج ولا تُحتسَب «مُرسَلة».
+    out = send_in_batches(
+        _FloorGuardStubService(), "http://x", [1, 2, 3, 4],
+        batch_size=2, sleep=lambda _s: None,
+    )
+    assert out["blocked_low_price"] == [1, 3]
+    assert out["sent"] == 2  # 4 إجمالي − 2 محجوزَين
+    assert out["success"] is True
 
 
 # ── criticality (الأهمية القصوى — نقي، بلا Streamlit) ──
