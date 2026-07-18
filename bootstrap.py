@@ -20,7 +20,7 @@ from core.enums import SectionType
 from core.models import AnalysisResult
 from infrastructure.db_manager import DatabaseManager
 from services.audit_service import AuditService
-from services.ai_service import AIService
+from services.ai_service import AIService, SqliteAICache
 from services.classification_service import ClassificationService, SplitResult
 from services.export_service import ExportService
 from services.matching_service import MatchingService
@@ -126,7 +126,7 @@ def build_container(settings: Optional[Settings] = None) -> Container:
     memory = PatternMemory(feedback, db)
     memory.ensure_table()
 
-    ai = AIService(settings=settings)
+    ai = AIService(settings=settings, cache=SqliteAICache())
     swarm = SwarmOrchestrator(ai, calibrator=calibrator, memory=memory)
 
     # ── خدمات v4 (المرحلة 2): شذوذ + تنبيهات + طيار آلي ──

@@ -38,6 +38,18 @@ def _shadow_db_isolated(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _ai_cache_db_isolated(monkeypatch, tmp_path):
+    """يعزل كاش AI (SqliteAICache) عن pricing_v18.db الحقيقية في كل الاختبارات.
+    اختبارات الكاش نفسها تمرّر db_path صريحاً فلا تتأثر بهذا العزل."""
+    try:
+        import services.ai_service as _ais
+        monkeypatch.setattr(_ais, "_default_ai_cache_db",
+                            lambda: str(tmp_path / "ai_cache_isolated.db"))
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _snapshot_isolated(monkeypatch, tmp_path):
     """يعزل لقطة الجلسة عن ``data/ui_session.json`` الحقيقية في كل الاختبارات.
 
