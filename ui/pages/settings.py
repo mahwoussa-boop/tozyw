@@ -13,17 +13,6 @@ from typing import Any, Optional
 from ui.state_manager import AppState
 
 
-_DEFAULT_THRESHOLDS = {
-    "MATCH_THRESHOLD": 85,
-    "HIGH_CONFIDENCE": 95,
-    "REVIEW_THRESHOLD": 75,
-    "PRICE_TOLERANCE": 5,
-    "MISSING_CONFIRMED_THRESHOLD": 82,
-    "MISSING_REVIEW_THRESHOLD": 65,
-    "SIZE_TOLERANCE_ML": 8.0,
-}
-
-
 def _read_env() -> dict[str, str]:
     """يقرأ المتغيرات من .env إن وُجد."""
     import os
@@ -146,64 +135,6 @@ def _render_webhooks(env: dict[str, str]) -> dict[str, str]:
         )
         if webhook_new:
             updates["WEBHOOK_NEW_PRODUCTS"] = webhook_new
-
-    return updates
-
-
-def _render_thresholds() -> dict[str, Any]:
-    """قسم عتبات التسعير."""
-    import streamlit as st
-
-    st.subheader("⚖️ عتبات التسعير والمطابقة")
-    st.caption("تُطبَّق على التحليل الجديد فقط — لا تُغيّر النتائج المحفوظة")
-
-    updates: dict[str, Any] = {}
-
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        match = st.number_input(
-            "عتبة المطابقة (%)",
-            min_value=0, max_value=100, value=85,
-            help="نسبة التطابق الأدنى للاعتماد",
-        )
-        updates["MATCH_THRESHOLD"] = int(match)
-
-        high = st.number_input(
-            "الثقة العالية (%)",
-            min_value=0, max_value=100, value=95,
-            help="نسبة الثقة العالية للقرارات الآلية",
-        )
-        updates["HIGH_CONFIDENCE"] = int(high)
-
-    with c2:
-        review = st.number_input(
-            "عتبة المراجعة (%)",
-            min_value=0, max_value=100, value=75,
-            help="نسبة المراجعة: ما بينها وبين عتبة المطابقة يُرسل للمراجعة",
-        )
-        updates["REVIEW_THRESHOLD"] = int(review)
-
-        price_tol = st.number_input(
-            "تسامح السعر (ريال)",
-            min_value=0, max_value=50, value=5,
-            help="الفرق المسموح به قبل تغيير القرار السعري",
-        )
-        updates["PRICE_TOLERANCE"] = int(price_tol)
-
-    with c3:
-        missing_conf = st.number_input(
-            "مفقود مؤكد (%)",
-            min_value=0, max_value=100, value=82,
-            help="عتبة المنتج المفقود المؤكد",
-        )
-        updates["MISSING_CONFIRMED_THRESHOLD"] = int(missing_conf)
-
-        missing_rev = st.number_input(
-            "مفقود للمراجعة (%)",
-            min_value=0, max_value=100, value=65,
-            help="عتبة المنتج المفقود المحتاج مراجعة",
-        )
-        updates["MISSING_REVIEW_THRESHOLD"] = int(missing_rev)
 
     return updates
 
