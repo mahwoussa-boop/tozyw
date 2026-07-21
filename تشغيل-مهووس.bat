@@ -11,6 +11,13 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
+REM ---- relaunch minimized (keeps it out of the way; still in the taskbar
+REM      if you need to check on it). "min" marker avoids relaunch looping. ----
+if not "%~1"=="min" (
+    start "" /min "%~f0" min
+    exit /b
+)
+
 cd /d "%~dp0"
 chcp 65001 >nul
 title Mahwous Smart Pricing - Server (do NOT close)
