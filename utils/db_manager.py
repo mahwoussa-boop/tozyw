@@ -292,6 +292,18 @@ def ensure_indexes() -> None:
         # المركّب يفلتر ويُرتّب من نفس الفهرس (لا مسح كامل 175k ولا فرز مؤقت).
         # idx_cps_avail الحالي (competitor, availability) لا يخدم «كل المنافسين».
         ("competitor_products_store", "idx_cps_avail_updated", "availability, updated_at DESC"),
+        # هـ1 (قياس فتح الصفحات، 2026-07-22): شارة قِدَم البيانات (أ3 خ2) أضافت
+        # GROUP BY product_url على 430k صف بلا فهرس في _data_ages()
+        # (ui/components/comparison_card.py) — يحوّله لفرز/تجميع من الفهرس مباشرة.
+        ("competitor_products_store", "idx_cps_url_updated", "product_url, updated_at"),
+        # نفس الجلسة: latest_data_age_days() (opportunity_service) يحسب
+        # MAX(updated_at) على القاعدة كلها — فهرس مفرد يتيح مسحاً عكسياً مبكر التوقف.
+        ("competitor_products_store", "idx_cps_updated", "updated_at DESC"),
+        # هـ1 (قياس فتح الصفحات، جلسة تالية): scraped_stats() يحسب
+        # COUNT/MAX(updated_at) GROUP BY competitor على 430k صف — كان يستخدم
+        # idx_cps_competitor2 (عمود مفرد) فيقرأ الصف الكامل من الجدول لكل تجميعة
+        # (~3.8s)؛ فهرس مركّب مغطٍّ يحوّله لمسح فهرس صرف (~0.08s، تحقّق حي).
+        ("competitor_products_store", "idx_cps_competitor_updated", "competitor, updated_at"),
     ]
     # فهارس مكرّرة أُنشئت في نسخ سابقة — تُسقَط للتنظيف (آمن وidempotent).
     # L2: 8 فهارس أحادية مكرّرة على competitor_products_store تُسقَط (نفس أعمدة
@@ -324,6 +336,22 @@ def ensure_indexes() -> None:
                 "INSERT OR IGNORE INTO db_version (version, description) VALUES "
                 "('v31.9', 'idx_cps_avail_updated: فهرس عدّاد/عرض نفذت "
                 "(availability, updated_at DESC)')"
+            )
+        except Exception:
+            pass
+        try:
+            c.execute(
+                "INSERT OR IGNORE INTO db_version (version, description) VALUES "
+                "('v31.10', 'idx_cps_url_updated + idx_cps_updated: فهرسا هـ1 "
+                "لقياس/تسريع شارة قِدَم البيانات (_data_ages/latest_data_age_days)')"
+            )
+        except Exception:
+            pass
+        try:
+            c.execute(
+                "INSERT OR IGNORE INTO db_version (version, description) VALUES "
+                "('v31.11', 'idx_cps_competitor_updated: فهرس هـ1 لتسريع "
+                "scraped_stats() (كشط المنافسين) من ~3.8s إلى ~0.08s')"
             )
         except Exception:
             pass
