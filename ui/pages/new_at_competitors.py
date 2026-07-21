@@ -228,14 +228,25 @@ def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None
             _hide_product(st, state, rowd)
 
 
+_matcher_cache: Any = None  # كاش كسول (هويّة ثابتة عبر التشغيلات — نمط _get_stockout_cache في dashboard.py)
+
+
 def _matcher(st: Any):
-    """يبني (مرّة لكل جلسة) مُطابِق الملكية من كتالوجنا — مكلف فيُخزّن."""
-    cache = st.session_state.get("_nac_matcher")
-    if cache is None:
-        with st.spinner("تحضير مطابقة الكتالوج…"):
-            cache = build_ownership_matcher()
-        st.session_state["_nac_matcher"] = cache
-    return cache
+    """يبني مُطابِق الملكية من كتالوجنا — مشترك بين كل الجلسات (TTL 30 د) لا لكل جلسة.
+
+    هـ1 (قياس فتح الصفحات 2026-07-22): الكاش السابق بـ``session_state`` كان يعيد
+    البناء (~6-13 ثانية) عند كل جلسة متصفّح جديدة رغم ثبات الكتالوج غالباً؛
+    ``st.cache_resource`` يشارك النتيجة بين كل الجلسات على الخادم — لا يمسّ
+    ``MatchingService``/منطق المطابقة نفسه، فقط نطاق تخزين نتيجته.
+    """
+    global _matcher_cache
+    if _matcher_cache is None:
+        @st.cache_resource(ttl=1800, show_spinner="تحضير مطابقة الكتالوج…")
+        def _build():
+            return build_ownership_matcher()
+
+        _matcher_cache = _build
+    return _matcher_cache()
 
 
 def _feed(st: Any, mode: str, sig: str, rows: list, matcher) -> list:
