@@ -183,13 +183,73 @@ def _avail_badge(comp: Mapping[str, Any]) -> str:
     )
 
 
+# ── قِدَم بيانات المنافس (طبقة عرض فوق حارس الطزاجة القائم في opportunity_service) ──
+_AGE_CACHE: dict[str, Any] = {"sig": None, "ages": {}}
+
+
+def _data_ages() -> dict[str, float]:
+    """خريطة رابط_منتج ← قِدَم البيانات بالأيام (نفس صيغة ``opportunity_service``:
+    ``julianday('now') - julianday(updated_at)``). مخزَّنة بمفتاح ``mtime`` كـ``_oos_links``."""
+    import os
+
+    from conf.constants import COMPETITOR_DB_PATH
+
+    db = str(COMPETITOR_DB_PATH)
+    try:
+        sig = os.path.getmtime(db)
+    except OSError:
+        return {}
+    if _AGE_CACHE["sig"] == sig:
+        return _AGE_CACHE["ages"]
+
+    import sqlite3
+
+    ages: dict[str, float] = {}
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "SELECT product_url, MIN(julianday('now') - julianday(updated_at)) "
+                "FROM competitor_products_store "
+                "WHERE product_url IS NOT NULL AND product_url<>'' "
+                "GROUP BY product_url"
+            ).fetchall()
+            ages = {str(r[0]).strip(): float(r[1]) for r in rows if r[0] and r[1] is not None}
+        finally:
+            con.close()
+    except Exception:
+        ages = {}
+    _AGE_CACHE["sig"] = sig
+    _AGE_CACHE["ages"] = ages
+    return _AGE_CACHE["ages"]
+
+
+def _data_age_badge(comp: Mapping[str, Any]) -> str:
+    """شارة قِدَم البيانات (🕒) — تظهر فقط عند تجاوز عتبة الطزاجة، لا على الطازج
+    (تفادي ضجيج بصري). تستخدم نفس عتبة/صياغة حارس الطزاجة في ``opportunity_service``."""
+    from services.opportunity_service import STALE_AFTER_DAYS, format_data_age
+
+    age = comp.get("data_age_days") if hasattr(comp, "get") else None
+    if age is None or age <= STALE_AFTER_DAYS:
+        return ""
+    return (
+        f'<span style="font-size:.68rem;font-weight:700;color:{_MUTED};'
+        f'background:{_MUTED}1F;border:1px solid {_MUTED}55;border-radius:7px;'
+        f'padding:1px 7px;white-space:nowrap" title="بيانات المنافس لم تتحدّث حديثاً">'
+        f'🕒 {_esc(format_data_age(age))}</span>'
+    )
+
+
 def _enrich_availability(comps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """يضبط ``out_of_stock`` لكل منافس له رابط (من مجموعة النافذة). يعدّل ويُعيد."""
+    """يضبط ``out_of_stock`` و``data_age_days`` لكل منافس له رابط. يعدّل ويُعيد."""
     oos = _oos_links()
+    ages = _data_ages()
     for c in comps:
         link = _clean(c.get("link"))
         if link:
             c["out_of_stock"] = link in oos
+            if link in ages:
+                c["data_age_days"] = ages[link]
     return comps
 
 
@@ -257,6 +317,9 @@ def _arena(our: Mapping[str, Any], comp: Mapping[str, Any], currency: str) -> st
     ab = _avail_badge(comp)
     if ab:
         comp_sub_bits.append(ab)
+    da = _data_age_badge(comp)
+    if da:
+        comp_sub_bits.append(da)
     comp_side = _arena_side(
         _name_with_size(comp.get("name"), comp.get("size")), _comp_link(comp),
         _img(comp.get("image"), 132, border=_COMP, radius=12),
@@ -308,6 +371,9 @@ def _vl_row(comp: Mapping[str, Any], our_price: float, currency: str) -> str:
     ab = _avail_badge(comp)
     if ab:
         meta.append(ab)
+    da = _data_age_badge(comp)
+    if da:
+        meta.append(da)
 
     name = _link(_esc(_clean(comp.get("name")) or "—"), _comp_link(comp), _NAME)
     return (
@@ -707,6 +773,7 @@ def build_missing_card_html(row: Any, *, accent: str = _MISSING,
     _real_url = cell("رابط_المنافس")
     if _real_url:
         badges += _avail_badge({"out_of_stock": _real_url in _oos_links()})
+        badges += _data_age_badge({"data_age_days": _data_ages().get(_real_url)})
 
     store_names = _restore_stores(cell("المنافسون"))
     main_store = cell("المنافس") if len(cell("المنافس")) >= 2 else (

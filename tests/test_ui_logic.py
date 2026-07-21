@@ -679,6 +679,17 @@ def test_avail_badge_states() -> None:
     assert _avail_badge({"store": "x"}) == ""    # لا مفتاح توفّر ⇒ لا شارة
 
 
+def test_data_age_badge_shows_only_past_stale_threshold() -> None:
+    """شارة قِدَم البيانات (أ3 خطوة 2): تظهر فقط عند تجاوز STALE_AFTER_DAYS — لا ضجيج على الطازج."""
+    from services.opportunity_service import STALE_AFTER_DAYS
+    from ui.components.comparison_card import _data_age_badge
+    assert _data_age_badge({}) == ""                                    # قِدَم غير معروف ⇒ لا شارة
+    assert _data_age_badge({"data_age_days": 1.0}) == ""                 # طازج ⇒ لا شارة
+    assert _data_age_badge({"data_age_days": STALE_AFTER_DAYS}) == ""    # على الحدّ بالضبط ⇒ لا شارة
+    stale = _data_age_badge({"data_age_days": STALE_AFTER_DAYS + 2})
+    assert "🕒" in stale and "يوم" in stale                              # تجاوز الحدّ ⇒ شارة نصية
+
+
 def test_comparison_card_shows_availability() -> None:
     """البطاقة تُظهر شارة التوفّر لكل منافس عند ضبط out_of_stock."""
     from ui.components.comparison_card import build_comparison_card_html
