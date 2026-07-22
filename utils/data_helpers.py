@@ -75,6 +75,24 @@ def first_image_url_string(s: str) -> str:
     return s.split()[0]
 
 
+def all_image_urls_list(s: str) -> list:
+    """كل روابط الصور الصالحة في خلية واحدة (ج3 خ2: معرض بطاقة المقارنة) —
+    نفس نمط ``first_image_url_string`` (فاصلة/عدة روابط في خلية واحدة) لكن
+    يعيد القائمة كاملة بدل أول رابط فقط. لا يمسّ ``first_image_url_string``
+    نفسها ولا مستخدميها."""
+    s = (s or "").strip()
+    if not s or ("http://" not in s and "https://" not in s):
+        return []
+    matches = [
+        m.group(0).strip().rstrip(".,;)]\"'")
+        for m in _FIRST_HTTP_IMAGE_URL.finditer(s)
+    ]
+    if matches:
+        return matches
+    single = first_image_url_string(s)
+    return [single] if single.startswith("http") else []
+
+
 def _strip_media_val(v):
     if v is None:
         return ""

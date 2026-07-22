@@ -1767,12 +1767,13 @@ def _is_set_norm(norm_text: str) -> bool:
 # ═══════════════════════════════════════════════════════
 class CompIndex:
     """⚡ v31.8: فهرس المنافس — يستخدم الاستخراج المسبق من DB إذا توفر"""
-    def __init__(self, df, name_col, id_col, comp_name, img_col=None, url_col=None):
+    def __init__(self, df, name_col, id_col, comp_name, img_col=None, url_col=None, gallery_col=None):
         self.comp_name = comp_name
         self.name_col  = name_col
         self.id_col    = id_col
         self.img_col   = (img_col or "") or ""
         self.url_col   = (url_col or "") or ""
+        self.gallery_col = (gallery_col or "") or ""
         self.df        = df.reset_index(drop=True)
         self.raw_names  = self.df[self.name_col].fillna("").astype(str).tolist()
         self.norm_names = [normalize(n) for n in self.raw_names]
@@ -1864,6 +1865,14 @@ class CompIndex:
             self.extra_urls = self.df[self.url_col].fillna("").astype(str).str.strip().tolist()
         else:
             self.extra_urls = [""] * n
+        # ج3 خ2: معرض صور بطاقة المقارنة — عرض فقط، لا يمسّ المطابقة/الدرجة.
+        if self.gallery_col and self.gallery_col in self.df.columns:
+            from utils.data_helpers import all_image_urls_list
+            self.extra_gallery = [
+                all_image_urls_list(v) for v in self.df[self.gallery_col].fillna("").astype(str)
+            ]
+        else:
+            self.extra_gallery = [[]] * n
 
         # ⚡ v31.8: pre-compute normalized brands + product numbers
         self.norm_brands = [normalize(b).lower() if b else '' for b in self.brands]
@@ -2132,13 +2141,14 @@ class CompIndex:
             seen.add(name)
             img_u = self.extra_imgs[idx] if idx < len(self.extra_imgs) else ""
             url_u = self.extra_urls[idx] if idx < len(self.extra_urls) else ""
+            gallery_u = self.extra_gallery[idx] if idx < len(self.extra_gallery) else []
             cands.append({
                 "name": name, "score": score,
                 "price": self.prices[idx], "product_id": self.ids[idx],
                 "brand": c_br, "size": c_sz, "type": c_tp, "gender": c_gd,
                 "competitor": self.comp_name,
                 "image_url": img_u, "product_url": url_u,
-                "thumb": img_u,
+                "thumb": img_u, "comp_images": gallery_u,
             })
 
         cands.sort(key=lambda x: x["score"], reverse=True)
@@ -2796,7 +2806,11 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         c_url = _fcol_optional(cdf, [
             "رابط المنتج", "الرابط", "رابط", "product_url", "link", "url", "URL",
         ])
-        indices[cname] = CompIndex(cdf, ccol, icol, cname, img_col=c_img, url_col=c_url)
+        # ج3 خ2: عمود المعرض (عدة صور) — منفصل عن c_img (صورة واحدة)، عرض فقط.
+        c_gallery = _fcol_optional(cdf, ["image_urls", "الصور"])
+        indices[cname] = CompIndex(
+            cdf, ccol, icol, cname, img_col=c_img, url_col=c_url, gallery_col=c_gallery,
+        )
         # Phase 0: ingest every competitor row before any filter runs.
         try:
             ingest_comp_df(_led, cname, cdf, ccol, url_col=c_url or "")

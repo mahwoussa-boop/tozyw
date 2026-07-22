@@ -278,6 +278,27 @@ def _diff_text(our_price: float, comp_price: float) -> tuple[str, str]:
 # ════════════════════════════════════════════════════════════════════
 #  الحَلَبة (بطاقتنا VS أرخص منافس)
 # ════════════════════════════════════════════════════════════════════
+def _gallery_strip(images: Any, *, size: int = 26, max_thumbs: int = 4) -> str:
+    """شريط صور مصغّرة إضافية للمنافس (ج3 خ2، عرض صرف) — يظهر فقط حين ≥2 صورة
+    فعلية (نفس عتبة «معرض مجدٍ» من استطلاع ج3 خ1)؛ صورة واحدة لا تستحق شريطاً
+    (الصورة الرئيسية تكفي)."""
+    imgs = [str(u).strip() for u in (images or []) if str(u or "").strip()]
+    if len(imgs) < 2:
+        return ""
+    thumbs = "".join(
+        f'<img src="{_esc(u)}" loading="lazy" referrerpolicy="no-referrer" '
+        f'style="width:{size}px;height:{size}px;object-fit:cover;border-radius:5px;'
+        f'border:1px solid {_BORDER}" onerror="this.style.display=\'none\'"/>'
+        for u in imgs[:max_thumbs]
+    )
+    extra = len(imgs) - max_thumbs
+    more = f'<span style="font-size:.62rem;color:{_MUTED}">+{extra}</span>' if extra > 0 else ""
+    return (
+        f'<div style="display:flex;gap:4px;margin-top:4px;align-items:center">'
+        f'{thumbs}{more}</div>'
+    )
+
+
 def _arena_side(name_html: str, url: Any, img: str, sub: str, *,
                 color: str, css_class: str) -> str:
     return (
@@ -323,7 +344,7 @@ def _arena(our: Mapping[str, Any], comp: Mapping[str, Any], currency: str) -> st
     comp_side = _arena_side(
         _name_with_size(comp.get("name"), comp.get("size")), _comp_link(comp),
         _img(comp.get("image"), 132, border=_COMP, radius=12),
-        " · ".join(comp_sub_bits),
+        " · ".join(comp_sub_bits) + _gallery_strip(comp.get("images")),
         color=_COMP, css_class="comp",
     )
 
@@ -376,11 +397,12 @@ def _vl_row(comp: Mapping[str, Any], our_price: float, currency: str) -> str:
         meta.append(da)
 
     name = _link(_esc(_clean(comp.get("name")) or "—"), _comp_link(comp), _NAME)
+    gallery = _gallery_strip(comp.get("images"))
     return (
         '<div class="vl-r">'
         f'<div class="vl-sq">{_img(comp.get("image"), 54, border=_BORDER, radius=8)}</div>'
         f'<div class="vl-i"><div class="vl-n">{name}</div>'
-        f'<div class="vl-m">{" · ".join(meta)}</div></div>'
+        f'<div class="vl-m">{" · ".join(meta)}</div>{gallery}</div>'
         '<div class="vl-pr">'
         f'<div class="vl-pp" style="color:{_COMP}">{_money(price)} '
         f'<span style="font-size:.6rem;color:{_MUTED}">{_esc(currency)}</span></div>'

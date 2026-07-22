@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from conf.constants import (
@@ -94,6 +94,7 @@ class CardView:
     comp_link: str
     diff: float
     match_pct: float
+    comp_images: list = field(default_factory=list)  # ج3 خ2: معرض المنافس (عرض فقط)
 
 
 def _coerce_list(raw: Any) -> list:
@@ -111,7 +112,13 @@ def _coerce_list(raw: Any) -> list:
 
 
 def _norm_detail(item: dict, keys: dict[str, str]) -> dict[str, Any]:
-    """يطبّع قاموس منافس واحد إلى مخطط موحّد (store/name/price/image/link/size)."""
+    """يطبّع قاموس منافس واحد إلى مخطط موحّد (store/name/price/image/link/size).
+
+    ``images`` (ج3 خ2، عرض فقط): قائمة معرض المنافس — موجودة فقط في مسار
+    التسعير (``comp_images`` من ``CompIndex.search``)؛ مسار المفقودات ليس
+    له مصدر معرض بعد فتُعاد قائمة فارغة تلقائياً عبر ``.get``.
+    """
+    _imgs = item.get("comp_images", []) or []
     return {
         "store": str(item.get(keys["store"], "") or ""),
         "name": str(item.get(keys["name"], "") or ""),
@@ -120,6 +127,7 @@ def _norm_detail(item: dict, keys: dict[str, str]) -> dict[str, Any]:
         "link": str(item.get(keys["link"], "") or ""),
         "size": str(item.get(keys["size"], "") or ""),
         "score": _to_float(item.get(keys["score"], 0)),
+        "images": [str(u) for u in _imgs if u] if isinstance(_imgs, list) else [],
     }
 
 
@@ -158,6 +166,7 @@ def build_card(row: Any) -> CardView:
         comp_link=competitor_product_url_from_row(row) or cheapest.get("link", ""),
         diff=_to_float(_get(row, COL_DIFF, 0)),
         match_pct=_to_float(_get(row, COL_MATCH_RATIO, 0)),
+        comp_images=cheapest.get("images", []),
     )
 
 
