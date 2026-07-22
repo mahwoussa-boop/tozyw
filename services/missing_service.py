@@ -111,7 +111,7 @@ def item_type(name: str, kernel: ClassifyKernel) -> str:
     return "retail"
 
 
-def missing_signature(catalog_len: int, db_size: int) -> str:
+def missing_signature(catalog_len: int, db_size: "int | str") -> str:
     """توقيع الكاش ``F4v2|catalog_len|db_size``. #PRESERVED_LOGIC app.py:770."""
     return f"{MISSING_CACHE_VERSION}|{catalog_len}|{db_size}"
 

@@ -187,6 +187,32 @@ def build_container(settings: Optional[Settings] = None) -> Container:
     )
 
 
+def competitor_content_fingerprint(db_path: str) -> str:
+    """بصمة محتوى منافسين مستقرة — بديل ``os.path.getsize(db_path)``.
+
+    القاعدة ``pricing_v18.db`` موحّدة (كتالوجنا + المنافسون + كل الجداول
+    الإجرائية)، فحجم الملف يتغيّر مع أي كتابة لأي جدول فيه (حتى صف واحد في
+    ``product_signal_events`` أو ``send_log``)، مما كان يُبطل كاش المطابقة/
+    التسعير الثقيل يومياً تقريباً رغم عدم تغيّر بيانات المنافسين فعلياً.
+    هذه البصمة تعتمد فقط على محتوى ``competitor_products_store`` (العدد وآخر
+    تحديث فعلي)، وتتراجع بأمان لحجم الملف عند أي خطأ (جدول/عمود غائب).
+    """
+    import sqlite3
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*), MAX(updated_at) FROM competitor_products_store "
+                "WHERE price > 0",
+            ).fetchone()
+        finally:
+            conn.close()
+        return f"{row[0]}|{row[1]}"
+    except Exception:
+        import os
+        return str(os.path.getsize(db_path)) if os.path.exists(db_path) else "0"
+
+
 def run_missing_analysis(
     container: Container,
     our_df: pd.DataFrame,
@@ -213,7 +239,7 @@ def run_missing_analysis(
     db_path = str(COMPETITOR_DB_PATH)
     cache_path = str(MISSING_CACHE_PATH)
     signature = (
-        missing_signature(len(our_df), os.path.getsize(db_path))
+        missing_signature(len(our_df), competitor_content_fingerprint(db_path))
         if os.path.exists(db_path) else ""
     )
     if use_cache:
@@ -333,8 +359,8 @@ def run_pricing_analysis(
 
     db_path = str(COMPETITOR_DB_PATH)
     cache_path = str(PRICING_CACHE_PATH)
-    db_size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
-    signature = f"{PRICING_CACHE_VERSION}|{len(our_df)}|{db_size}|{int(bool(use_ai))}"
+    comp_fingerprint = competitor_content_fingerprint(db_path) if os.path.exists(db_path) else "0"
+    signature = f"{PRICING_CACHE_VERSION}|{len(our_df)}|{comp_fingerprint}|{int(bool(use_ai))}"
 
     results_df: Optional[pd.DataFrame] = (
         load_cache(cache_path, signature) if use_cache else None

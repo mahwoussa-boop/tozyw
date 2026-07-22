@@ -19,7 +19,12 @@ import pandas as pd
 import pytest
 
 import conf.constants as constants
-from bootstrap import build_container, load_competitor_dfs, run_pricing_analysis
+from bootstrap import (
+    build_container,
+    competitor_content_fingerprint,
+    load_competitor_dfs,
+    run_pricing_analysis,
+)
 from core.enums import SectionType
 from services.missing_service import save_cache
 
@@ -77,8 +82,8 @@ def test_load_competitor_dfs_missing_db_raises(tmp_path) -> None:
 def _seed_pricing_cache(cache_path, our_len: int, use_ai: bool, results_df: pd.DataFrame) -> None:
     """يزرع كاش التسعير بتوقيع يطابق ما تبنيه ``run_pricing_analysis``."""
     db = str(constants.COMPETITOR_DB_PATH)
-    db_size = os.path.getsize(db) if os.path.exists(db) else 0
-    sig = f"{constants.PRICING_CACHE_VERSION}|{our_len}|{db_size}|{int(bool(use_ai))}"
+    fingerprint = competitor_content_fingerprint(db) if os.path.exists(db) else "0"
+    sig = f"{constants.PRICING_CACHE_VERSION}|{our_len}|{fingerprint}|{int(bool(use_ai))}"
     save_cache(str(cache_path), sig, results_df)
 
 
