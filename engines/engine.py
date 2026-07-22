@@ -1761,6 +1761,38 @@ def _is_set_norm(norm_text: str) -> bool:
     return any(k in nl for k in _SET_KW_NORM)
 
 
+# v31.11b: حارس الكلمات المميزة الإلزامية — ثابت لا يتغيّر أبداً بين عمليات
+# البحث، لذا يُبنى مرة واحدة على مستوى الوحدة بدل إعادة إنشائه كقاموس حرفي
+# جديد لكل مرشّح داخل CompIndex.search() (حتى 30 مرشحاً × كل استدعاء بحث).
+# (our_word, synonym_set) — إذا our_word في منتجنا، يجب أحد المرادفات في المنافس
+_MUST_MATCH_WORDS = {
+    'بلومينغ': {'بلومينغ','بلومنغ','blooming'},
+    'كاربون': {'كاربون','carbon'},
+    'أوشن': {'أوشن','اوشن','ocean'},
+    'سبورت': {'سبورت','sport'},
+    'بلانش': {'بلانش','blanche','بلانك'},
+    'تندر': {'تندر','تاندر','تيندر','tendre','tender'},
+    'فراش': {'فراش','فريش','fraiche','فراشي'},
+    'مادموزيل': {'مادموزيل','مادموازيل','mademoiselle'},
+    'بودريه': {'بودريه','بودري','poudree','بودره'},
+    'اونيكس': {'اونيكس','أونيكس','onyx'},
+    'سيلستيا': {'سيلستيا','celestia'},
+    'بارادايس': {'بارادايس','paradise'},
+    'سنترال بارك': {'سنترال بارك','central park'},
+    'فري رايد': {'فري رايد','free ride'},
+    'بيرلز': {'بيرلز','بيرل','pearl','perle'},
+    'اكسكلوسيف': {'اكسكلوسيف','إكسكلوسيف','exclusif','exclusive','حصري'},
+    'بلاتينوم': {'بلاتينوم','platinum'},
+    'كريستال': {'كريستال','crystal','كريستالي'},
+    'نكتار': {'نكتار','nectar'},
+    # v31.11c: كلمات إضافية رُصدت من الفحص
+    'فلاور': {'فلاور','فلاورز','فلورز','فلوارز','flower','flowers','fleur','fleurs'},
+    'ليجير': {'ليجير','ليجيره','ليجيري','ليجر','legere','léger','légère','leger'},
+    'فيتيفر': {'فيتيفر','فيتفير','فتيفر','فيتفر','فيتيفير','vetiver','vétiver'},
+    'ابسولو': {'ابسولو','أبسولو','ابسوليو','ابسلوت','أبسولوت','ابسولوت','absolu','absolue','absolute'},
+}
+
+
 # ═══════════════════════════════════════════════════════
 #  الكلاس الجديد: Pre-normalized Competitor Index
 #  يُبنى مرة واحدة لكل ملف منافس ← يسرّع الـ matching 5x
@@ -1928,6 +1960,11 @@ class CompIndex:
         _our_is_set = _is_set_norm(o_n_low)
         if _our_is_set:
             our_class = 'set'
+        # ⚡ o_n_low ثابت طوال هذا البحث — عضوية Flanker لمنتجنا تُحسَب مرة واحدة
+        # هنا بدل إعادة حسابها لكل مرشّح داخل الحلقة أدناه (كانت حتى 30× مكرَّرة).
+        _our_flanker_membership = [
+            _group_in_text(gi, o_n_low) for gi in range(len(_FLANKER_GROUPS))
+        ]
 
         for _, fast_score, vi in fast:
             if fast_score < 45: continue
@@ -2084,9 +2121,8 @@ class CompIndex:
             c_flank_low = self.norm_names[idx].lower() if idx < len(self.norm_names) else c_n_low
             _flanker_mismatch = False
             for gi in range(len(_FLANKER_GROUPS)):
-                in_our = _group_in_text(gi, o_n_low)
                 in_comp = _group_in_text(gi, c_flank_low)
-                if in_our != in_comp:
+                if _our_flanker_membership[gi] != in_comp:
                     _flanker_mismatch = True
                     break
             if _flanker_mismatch:
@@ -2099,33 +2135,7 @@ class CompIndex:
             # إذا منتجنا يحتوي كلمة مميزة مهمة (بلومينغ، كاربون، بلانش...)
             # والمنافس لا يحتوي هذه الكلمة أو مرادفها → رفض
             if our_br and c_br:
-                _MUST_MATCH_WORDS = {
-                    # (our_word, synonym_set) — إذا our_word في منتجنا، يجب أحد المرادفات في المنافس
-                    'بلومينغ': {'بلومينغ','بلومنغ','blooming'},
-                    'كاربون': {'كاربون','carbon'},
-                    'أوشن': {'أوشن','اوشن','ocean'},
-                    'سبورت': {'سبورت','sport'},
-                    'بلانش': {'بلانش','blanche','بلانك'},
-                    'تندر': {'تندر','تاندر','تيندر','tendre','tender'},
-                    'فراش': {'فراش','فريش','fraiche','فراشي'},
-                    'مادموزيل': {'مادموزيل','مادموازيل','mademoiselle'},
-                    'بودريه': {'بودريه','بودري','poudree','بودره'},
-                    'اونيكس': {'اونيكس','أونيكس','onyx'},
-                    'سيلستيا': {'سيلستيا','celestia'},
-                    'بارادايس': {'بارادايس','paradise'},
-                    'سنترال بارك': {'سنترال بارك','central park'},
-                    'فري رايد': {'فري رايد','free ride'},
-                    'بيرلز': {'بيرلز','بيرل','pearl','perle'},
-                    'اكسكلوسيف': {'اكسكلوسيف','إكسكلوسيف','exclusif','exclusive','حصري'},
-                    'بلاتينوم': {'بلاتينوم','platinum'},
-                    'كريستال': {'كريستال','crystal','كريستالي'},
-                    'نكتار': {'نكتار','nectar'},
-                    # v31.11c: كلمات إضافية رُصدت من الفحص
-                    'فلاور': {'فلاور','فلاورز','فلورز','فلوارز','flower','flowers','fleur','fleurs'},
-                    'ليجير': {'ليجير','ليجيره','ليجيري','ليجر','legere','léger','légère','leger'},
-                    'فيتيفر': {'فيتيفر','فيتفير','فتيفر','فيتفر','فيتيفير','vetiver','vétiver'},
-                    'ابسولو': {'ابسولو','أبسولو','ابسوليو','ابسلوت','أبسولوت','ابسولوت','absolu','absolue','absolute'},
-                }
+                # _MUST_MATCH_WORDS ثابت وحدة (سطر ~1768) — لا يُعاد بناؤه هنا.
                 _dist_reject = False
                 for _dw, _syns in _MUST_MATCH_WORDS.items():
                     if any(s in o_n_low for s in _syns):
