@@ -437,9 +437,14 @@ class MahallyScraper:
                 new_val REAL
             )
         """)
+        # فهرس (event, run_at) يطابق نمط القراءة الفعلي (كل الاستعلامات تفلتر
+        # بـevent+run_at بلا norm_name في WHERE) — استبدل الفهرس القديم
+        # (norm_name, run_at) الذي لا يخدم أي استعلام حي، ويكلّف كل INSERT
+        # كتابة فهرس إضافي عديم الفائدة على جدول append-only كثيف الكتابة.
+        cur.execute("DROP INDEX IF EXISTS idx_pse_norm_run")
         cur.execute(
-            "CREATE INDEX IF NOT EXISTS idx_pse_norm_run "
-            "ON product_signal_events(norm_name, run_at)"
+            "CREATE INDEX IF NOT EXISTS idx_pse_event_run "
+            "ON product_signal_events(event, run_at)"
         )
         # إضافة أعمدة جديدة إذا لم تكن موجودة (ترقية DB)
         for col_def in [

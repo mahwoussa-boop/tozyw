@@ -92,7 +92,8 @@ def rebuild_top_competitor(db_path: Optional[str] = None) -> int:
                     "total_rating_count INTEGER, market_rating_avg REAL, "
                     "store_count INTEGER, rebuilt_at TEXT)"
                 )
-                conn.execute(f"CREATE INDEX idx_topcomp_nn ON {_TABLE}(norm_name)")
+                # لا فهرس إضافي على norm_name — هو PRIMARY KEY أعلاه فعلياً
+                # (فهرس ضمني تلقائي)، وكان idx_topcomp_nn مكرّراً عديم الفائدة.
                 conn.executemany(
                     f"INSERT INTO {_TABLE} (norm_name, competitor, rating_count, rating_avg, "
                     "total_rating_count, market_rating_avg, store_count, rebuilt_at) "
