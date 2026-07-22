@@ -300,7 +300,9 @@ def main() -> None:
     st.session_state.pop("_mhw_hdr_css", None)
     store = StreamlitStore()
     state = AppState.load(store)
-    if state.restore_results():  # استعادة آخر تحليل محفوظ عند أول إقلاع للجلسة
+    with st.spinner("⏳ جارٍ تحميل آخر نتائج محفوظة..."):
+        restored = state.restore_results()  # استعادة آخر تحليل محفوظ عند أول إقلاع للجلسة
+    if restored:
         reconcile_state(state)  # طبّق مطابقة الفحص على اللقطة المُستعادة (idempotent)
         # مرجع فحص الماركات من الكتالوج المُستعاد (يُصحّح الفحص فوراً بلا إعادة تحليل)
         try:
