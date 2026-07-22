@@ -278,7 +278,7 @@ def test_send_in_batches_aggregates() -> None:
     )
     assert out == {
         "success": True, "sent": 5, "failed": 0, "total": 5, "errors": [],
-        "blocked_low_price": [],
+        "blocked_low_price": [], "held_outside_band": [],
     }
     assert [len(c) for c in svc.calls] == [2, 2, 1]
     assert svc.envelopes == ["products", "products", "products"]  # المظروف الافتراضي
@@ -292,7 +292,7 @@ def test_send_in_batches_retries_then_fails() -> None:
     )
     assert out == {
         "success": False, "sent": 0, "failed": 2, "total": 2, "errors": ["500"],
-        "blocked_low_price": [],
+        "blocked_low_price": [], "held_outside_band": [],
     }
     assert len(svc.calls) == 3
 
@@ -321,6 +321,25 @@ def test_send_in_batches_surfaces_blocked_low_price() -> None:
         batch_size=2, sleep=lambda _s: None,
     )
     assert out["blocked_low_price"] == [1, 3]
+    assert out["sent"] == 2  # 4 إجمالي − 2 محجوزَين
+    assert out["success"] is True
+
+
+class _BandGuardStubService:
+    """خدمة وهمية تحاكي send_band_guard: تحجز عنصراً واحداً من كل دفعة ناجحة."""
+
+    def post_to_make(self, url: str, products: list, *, envelope: str = "products") -> dict:
+        held = [products[0]] if products else []
+        return {"success": True, "status_code": 200, "held_outside_band": held}
+
+
+def test_send_in_batches_surfaces_held_outside_band() -> None:
+    # أ4 (مرحلة 1): العناصر المحجوزة (send_band_guard) تُجمَع ولا تُحتسَب «مُرسَلة».
+    out = send_in_batches(
+        _BandGuardStubService(), "http://x", [1, 2, 3, 4],
+        batch_size=2, sleep=lambda _s: None,
+    )
+    assert out["held_outside_band"] == [1, 3]
     assert out["sent"] == 2  # 4 إجمالي − 2 محجوزَين
     assert out["success"] is True
 

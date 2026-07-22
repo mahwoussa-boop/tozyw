@@ -104,6 +104,18 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
                 return {"success": True, "message": "📭 لا عناصر بعد أرضية الأسعار",
                         "status_code": 0, "body": "", "state": "blocked_low_price",
                         "product_id": None, "blocked_low_price": blocked_low_price}
+    # ── سياج نطاق v1 (أ4، مرحلة 1 — قسم "سعر أعلى" فقط): يحجز خارج ±20% من الوسيط ──
+    held_outside_band: list = []
+    if isinstance(payload, dict):
+        from services.send_band_guard import split_outside_band
+        env_key = "products" if "products" in payload else "data"
+        if env_key in payload:
+            payload[env_key], held_outside_band = split_outside_band(payload[env_key])
+            if not payload[env_key]:
+                return {"success": True, "message": "📭 لا عناصر بعد سياج نطاق v1",
+                        "status_code": 0, "body": "", "state": "held_outside_band",
+                        "product_id": None, "blocked_low_price": blocked_low_price,
+                        "held_outside_band": held_outside_band}
     try:
         headers = {"Content-Type": "application/json"}
         resp = requests.post(url, json=payload, headers=headers, timeout=TIMEOUT)
@@ -120,6 +132,8 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
         }
         if blocked_low_price:
             result["blocked_low_price"] = blocked_low_price
+        if held_outside_band:
+            result["held_outside_band"] = held_outside_band
         return result
     except requests.exceptions.Timeout:
         return {"success": False, "message": "❌ انتهت مهلة الاتصال (Timeout)",

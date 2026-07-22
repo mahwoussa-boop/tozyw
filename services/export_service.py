@@ -367,7 +367,14 @@ class ExportService:
         products, blocked_low_price = split_below_floor(products)
         if not products:
             return {"success": True, "status_code": 0, "body": "",
-                    "blocked_low_price": blocked_low_price}
+                    "blocked_low_price": blocked_low_price, "held_outside_band": []}
+        # ── سياج نطاق v1 (أ4، مرحلة 1 — قسم "سعر أعلى" فقط): يحجز خارج ±20% من الوسيط ──
+        from services.send_band_guard import split_outside_band
+        products, held_outside_band = split_outside_band(products)
+        if not products:
+            return {"success": True, "status_code": 0, "body": "",
+                    "blocked_low_price": blocked_low_price,
+                    "held_outside_band": held_outside_band}
         poster = self._poster
         if poster is None:  # pragma: no cover - شبكة حقيقية
             import requests
@@ -395,6 +402,8 @@ class ExportService:
             result["error"] = f"HTTP {code}: {body}" if body else f"HTTP {code}"
         if blocked_low_price:
             result["blocked_low_price"] = blocked_low_price
+        if held_outside_band:
+            result["held_outside_band"] = held_outside_band
         self._log_send_batch(wtype, products, code or 0, success, body or "")
         return result
 

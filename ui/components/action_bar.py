@@ -81,6 +81,7 @@ def send_in_batches(
     sent = failed = 0
     errors: list[str] = []
     blocked_low_price: list = []  # أ2: عناصر حجزها send_floor_guard — لا فشل ولا إرسال
+    held_outside_band: list = []  # أ4: عناصر حجزها send_band_guard (خارج نطاق v1) — لا فشل ولا إرسال
     for index, chunk in enumerate(chunks):
         ok = False
         last_err = ""
@@ -102,8 +103,10 @@ def send_in_batches(
             if attempt < max_retries:
                 sleep(2 * attempt)
         _blocked = res.get("blocked_low_price", []) or []
+        _held = res.get("held_outside_band", []) or []
         blocked_low_price.extend(_blocked)
-        sent += (len(chunk) - len(_blocked)) if ok else 0
+        held_outside_band.extend(_held)
+        sent += (len(chunk) - len(_blocked) - len(_held)) if ok else 0
         failed += 0 if ok else len(chunk)
         if not ok and last_err:
             errors.append(last_err)
@@ -115,6 +118,7 @@ def send_in_batches(
         "success": sent > 0, "sent": sent, "failed": failed,
         "total": total, "errors": errors[:5],
         "blocked_low_price": blocked_low_price,
+        "held_outside_band": held_outside_band,
     }
 
 
@@ -248,6 +252,13 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
         st.warning(
             f"🛡️ حُجز {len(_blocked)} منتجاً عن الإرسال — سعره أقل من 50% من وسيط "
             "السوق (احتمال خطأ كشط) — راجعه يدوياً قبل الإرسال."
+        )
+    # أ4 (مرحلة 1): عدّاد ما حجزه send_band_guard (خارج ±20% من وسيط السوق) — لا فشل ولا صمت.
+    _held = result.get("held_outside_band") or []
+    if _held:
+        st.warning(
+            f"🧭 حُجز {len(_held)} منتجاً عن الإرسال — سعره خارج نطاق سياج v1 "
+            "(80%-120% من وسيط السوق) — يحتاج تجاوزاً مسجَّلاً أو مراجعة يدوية."
         )
     # إظهار سبب الرفض الحقيقي من Make (response.text) بدل الصمت.
     if result.get("errors"):
