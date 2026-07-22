@@ -253,7 +253,7 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
             f"🛡️ حُجز {len(_blocked)} منتجاً عن الإرسال — سعره أقل من 50% من وسيط "
             "السوق (احتمال خطأ كشط) — راجعه يدوياً قبل الإرسال."
         )
-    # أ4 (مرحلة 1): عدّاد ما حجزه send_band_guard (خارج ±20% من وسيط السوق) — لا فشل ولا صمت.
+    # أ4: عدّاد ما حجزه send_band_guard لأقسام ENFORCED_SECTIONS (خارج ±20% من وسيط السوق) — لا فشل ولا صمت.
     _held = result.get("held_outside_band") or []
     if _held:
         st.warning(

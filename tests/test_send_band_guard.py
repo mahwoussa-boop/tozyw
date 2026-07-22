@@ -2,9 +2,9 @@
 """tests/test_send_band_guard.py — سياج نطاق v1 على مسار الإرسال (وحدة أ4، مرحلة 1).
 
 يثبّت:
-- ``split_outside_band`` الخالصة: يحجز below_band/above_band **لقسم "raise" فقط**،
-  يمرّر ok/no_market_row/stale_market دوماً (لا حجب بلا يقين سعري)، يتجاهل الأقسام
-  الأخرى كلياً بغضّ النظر عن السعر، fail-open عند خطأ قاعدة.
+- ``split_outside_band`` الخالصة: يحجز below_band/above_band **لقسمَي "raise" و"lower"
+  المُفعَّلَين فقط**، يمرّر ok/no_market_row/stale_market دوماً (لا حجب بلا يقين سعري)،
+  يتجاهل الأقسام الأخرى كلياً بغضّ النظر عن السعر، fail-open عند خطأ قاعدة.
 - ``ENFORCED_SECTIONS = set()`` يعطّل الحجب فوراً (مسار التراجع الموثَّق في الخطة).
 - العقفان يطبّقان الحجب فعلياً: ``export_service.post_to_make`` و
   ``make_helper._post_to_webhook`` — لا POST لعنصر محجوز، والحمولة المتبقية سليمة.
@@ -61,18 +61,32 @@ def test_split_outside_band_holds_above_band_for_enforced_section(tmp_path):
 
 
 def test_split_outside_band_ignores_other_sections(tmp_path):
-    # نفس السعر الكارثي لكن في قسم غير مفعَّل (مرحلة 1: raise فقط) ⇒ يمرّ دوماً.
+    # نفس السعر الكارثي لكن في قسم غير مفعَّل (raise/lower فقط مُفعَّلان) ⇒ يمرّ دوماً.
     name = "عطر خارج القسم المفعَّل"
     nn = _normalize_for_store(name)
     db = _mk_db(tmp_path, [(nn, 100.0, None)])
     allowed, held = split_outside_band(
-        [{"name": name, "NO": "1", "price": 500.0, "section": "lower"},
-         {"name": name, "NO": "2", "price": 500.0, "section": "approved"},
+        [{"name": name, "NO": "1", "price": 500.0, "section": "approved"},
+         {"name": name, "NO": "2", "price": 500.0, "section": "review"},
          {"name": name, "NO": "3", "price": 500.0}],  # بلا قسم إطلاقاً
         db_path=db,
     )
     assert [a["NO"] for a in allowed] == ["1", "2", "3"]
     assert held == []
+
+
+def test_split_outside_band_holds_below_band_for_lower_section(tmp_path):
+    """مرحلة 2 (2026-07-22): قسم "سعر أقل" مُفعَّل الآن بنفس حماية "سعر أعلى"."""
+    name = "عطر جفنشي"
+    nn = _normalize_for_store(name)
+    db = _mk_db(tmp_path, [(nn, 100.0, None)])
+    allowed, held = split_outside_band(
+        [{"name": name, "NO": "1", "price": 70.0, "section": "lower"},   # <80 ⇒ محجوز
+         {"name": name, "NO": "2", "price": 90.0, "section": "lower"}],  # داخل النطاق ⇒ يمرّ
+        db_path=db,
+    )
+    assert [a["NO"] for a in allowed] == ["2"]
+    assert len(held) == 1 and held[0]["NO"] == "1"
 
 
 def test_split_outside_band_no_market_row_never_holds(tmp_path):
@@ -175,7 +189,7 @@ def test_post_to_make_other_section_never_held(tmp_path):
 
     svc = ExportService(poster=poster)
     result = svc.post_to_make("http://hook", [
-        {"NO": "1", "name": name, "price": 999.0, "section": "lower"},  # خارج النطاق لكن قسم غير مفعَّل
+        {"NO": "1", "name": name, "price": 999.0, "section": "approved"},  # خارج النطاق لكن قسم غير مفعَّل
     ])
     assert result["success"] is True
     assert "held_outside_band" not in result

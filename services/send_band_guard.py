@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""services/send_band_guard.py — سياج نطاق v1 على مسار الإرسال (وحدة أ4، مرحلة 1).
+"""services/send_band_guard.py — سياج نطاق v1 على مسار الإرسال (وحدة أ4).
 
 فرض تدريجي (docs/خطة-التطوير-الشاملة.md #أ4): يُطبَّق فقط على أقسام
-``ENFORCED_SECTIONS`` — افتراضياً قسم «سعر أعلى» (``"raise"``) وحده، أول مرحلة
-من عدة مخطَّطة. لكل عنصر إرسال في قسم مُفعَّل: يُقارَن سعره بنطاق ±20% حول
+``ENFORCED_SECTIONS`` — المرحلة 1 (2026-07-22) فعَّلت «سعر أعلى» (``"raise"``)
+وحده؛ المرحلة 2 (2026-07-22، بموافقة صريحة من المالك) أضافت «سعر أقل»
+(``"lower"``) — القسم الوحيد الآخر الذي يرسل تغيير سعر فعلي لسلة. لكل عنصر
+إرسال في قسم مُفعَّل: يُقارَن سعره بنطاق ±20% حول
 ``opportunity_scores.price_median`` عبر نفس حكم الظلّ ``pricing_shadow.verdict_for``
 (لا إعادة اختراع). **خارج النطاق فقط (below_band/above_band) يُحجز للمراجعة** —
 بلا صفّ سوق مطابق أو ببيانات قديمة (``no_market_row``/``stale_market``) **يمرّ
@@ -22,9 +24,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Optional
 
-# الأقسام المفعَّل فيها فرض سياج v1 — مرحلة 1 من الفرض التدريجي: قسم واحد فقط.
+# الأقسام المفعَّل فيها فرض سياج v1 — مرحلتان مُفعَّلتان الآن (raise ثم lower).
 # تفريغها (set()) يعيد الوضع لظلّ-فقط فوراً بلا حذف كود — مسار تراجع فوري.
-ENFORCED_SECTIONS: set = {"raise"}
+ENFORCED_SECTIONS: set = {"raise", "lower"}
 
 
 def _reason_text(verdict: str, price: float, median: float) -> str:
