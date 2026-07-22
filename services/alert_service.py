@@ -119,14 +119,38 @@ def daily_digest(
         return {}
 
 
+def filter_still_out(events: list[tuple]) -> list[tuple]:
+    """يبقي فقط أزواج (منافس، منتج) التي **لا تزال** نافدة الآن (دالة خالصة).
+
+    ``events``: صفوف ``(منافس, اسم مطبّع, نوع الحدث, وقت)`` من ``stock_out``
+    و``back_in_stock`` معاً. لكل زوج يُعتمَد **أحدث** حدث معروف له فقط: إن كان
+    ``back_in_stock`` فالمنافس عاد للتوفر فعلاً — الفرصة انتهت، يُستبعد الزوج
+    (الاتجاه المعاكس لسياق الخطة §ب2: «كشف إعادة التوفر» يقوّي يقين ما تبقّى
+    بدل عرض تنبيهات نفاد انتهت صلاحيتها). التعادل الزمني الصارم يُفضّل الأحدث
+    فرزاً نصياً (طابع ``YYYY-MM-DD HH:MM:SS`` قابل للمقارنة مباشرة).
+    """
+    latest: dict[tuple, tuple] = {}
+    for comp, nn, ev, ts in events:
+        key = (str(comp), str(nn))
+        cur = latest.get(key)
+        if cur is None or str(ts) >= cur[1]:
+            latest[key] = (str(ev), str(ts))
+    return [
+        (comp, nn, ev_ts[1]) for (comp, nn), ev_ts in latest.items()
+        if ev_ts[0] == "stock_out"
+    ]
+
+
 def urgent_stockouts(
     days: int = HOT_WINDOW_DAYS,
     limit: int = 20,
     db_path: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """منتجاتنا التي نفدت عند منافسين خلال ``days`` يوماً، مرتّبة بالأهمية.
+    """منتجاتنا التي **لا تزال** نافدة عند منافسين خلال ``days`` يوماً، مرتّبة بالأهمية.
 
-    مسحان + تقاطع set (لا JOIN متداخلاً). أي خطأ ⇒ ``[]`` — لا كسر للوحة.
+    ب2 (التوسعة): تُستبعد أزواج (منافس، منتج) التي عاد توفرها لاحقاً
+    (``back_in_stock`` أحدث من آخر ``stock_out`` لها) — الفرصة انتهت فعلياً،
+    عرضها كعاجلة تضليل. مسحان + تقاطع set (لا JOIN متداخلاً). أي خطأ ⇒ ``[]``.
     """
     try:
         if db_path is None:
@@ -141,14 +165,16 @@ def urgent_stockouts(
                     "SELECT norm_name FROM our_catalog WHERE norm_name IS NOT NULL")
             }
             events = ro.execute(
-                "SELECT competitor, norm_name, run_at FROM product_signal_events"
-                " WHERE event='stock_out' AND run_at >= datetime('now', ?)",
+                "SELECT competitor, norm_name, event, run_at FROM product_signal_events"
+                " WHERE event IN ('stock_out', 'back_in_stock')"
+                " AND run_at >= datetime('now', ?)",
                 (f"-{int(days)} days",),
             ).fetchall()
         finally:
             ro.close()
+        still_out = filter_still_out(events)
         hits = [
-            (comp, nn, ts) for comp, nn, ts in events
+            (comp, nn, ts) for comp, nn, ts in still_out
             if str(nn or "").strip().lower() in ours
         ]
         return group_stockouts(hits, limit=limit)

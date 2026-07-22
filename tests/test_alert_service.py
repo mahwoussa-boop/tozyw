@@ -2,8 +2,10 @@
 
 يثبّت:
 - ``group_stockouts`` الخالصة: تجميع حسب المنتج + ترتيب (عدد المتاجر ثم الحداثة) + limit.
+- ``filter_still_out`` الخالصة (ب2 التوسعة): يستبعد أزواج (منافس، منتج) عاد توفرها
+  (back_in_stock أحدث من آخر stock_out لها) — «الاتجاه المعاكس».
 - ``urgent_stockouts``: تقاطع stock_out مع our_catalog (نافذة الأيام تُحترم)،
-  وقاعدة غائبة/جدول غائب ⇒ [] بلا استثناء (اللوحة لا تنكسر).
+  يستبعد ما أعاد توفره لاحقاً، وقاعدة غائبة/جدول غائب ⇒ [] بلا استثناء (اللوحة لا تنكسر).
 """
 import sqlite3
 from datetime import datetime, timedelta
@@ -53,6 +55,31 @@ def test_group_stockouts_ranking_and_limit():
     assert als.group_stockouts([]) == []
 
 
+# ── الاتجاه المعاكس: كشف إعادة التوفر (ب2 التوسعة) ─────────────────────────
+def test_filter_still_out_excludes_restocked_pair():
+    events = [
+        ("سولارا", "عطر أ", "stock_out", "2026-07-08 10:00:00"),
+        ("سولارا", "عطر أ", "back_in_stock", "2026-07-09 10:00:00"),  # أحدث ⇒ عاد للتوفر
+        ("نواعم", "عطر ب", "stock_out", "2026-07-09 09:00:00"),        # لا يزال نافداً
+    ]
+    out = als.filter_still_out(events)
+    assert out == [("نواعم", "عطر ب", "2026-07-09 09:00:00")]
+
+
+def test_filter_still_out_restock_before_stockout_still_counts():
+    # إعادة توفر قديمة ثم نفاد جديد لاحق ⇒ لا يزال نافداً الآن (الأحدث يحكم).
+    events = [
+        ("سولارا", "عطر ج", "back_in_stock", "2026-07-01 10:00:00"),
+        ("سولارا", "عطر ج", "stock_out", "2026-07-08 10:00:00"),
+    ]
+    out = als.filter_still_out(events)
+    assert out == [("سولارا", "عطر ج", "2026-07-08 10:00:00")]
+
+
+def test_filter_still_out_empty_input():
+    assert als.filter_still_out([]) == []
+
+
 # ── التقاطع مع الكتالوج ─────────────────────────────────────────────────────
 def test_urgent_stockouts_intersects_and_respects_window(tmp_path):
     db = _mk_db(
@@ -81,6 +108,20 @@ def test_urgent_stockouts_case_insensitive_match(tmp_path):
 
 def test_urgent_stockouts_failopen(tmp_path):
     assert als.urgent_stockouts(db_path=str(tmp_path / "missing.db")) == []
+
+
+def test_urgent_stockouts_excludes_restocked_product(tmp_path):
+    db = _mk_db(
+        tmp_path,
+        ours=["عطر نبيعه", "عطر عاد للتوفر"],
+        events=[
+            ("سولارا", "عطر نبيعه", _ts(1), "stock_out"),          # ✅ لا يزال نافداً
+            ("نواعم", "عطر عاد للتوفر", _ts(2), "stock_out"),
+            ("نواعم", "عطر عاد للتوفر", _ts(1), "back_in_stock"),  # أحدث ⇒ عاد فاستُبعد
+        ],
+    )
+    out = als.urgent_stockouts(days=7, db_path=db)
+    assert [g["name"] for g in out] == ["عطر نبيعه"]
 
 
 # ── الملخّص اليومي: الطبقة النقيّة ──────────────────────────────────────────
