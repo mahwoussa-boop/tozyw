@@ -2835,25 +2835,27 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
     pending = []
     BATCH   = 30  # v31.7: حجم دفعة أكبر = API calls أقل = أسرع بكثير
 
-    # v31.7: معالجة AI متوازية — 3 خيوط متزامنة
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    # v31.7: معالجة AI متوازية فعلياً (كان الاستيراد موجوداً بلا استخدام).
+    # كل دفعة _ai_batch (شبكة، I/O) تُرسَل لخيط خلفي فتُكمل حلقة المطابقة
+    # الرئيسية (CPU-bound) فوراً بدل انتظار الشبكة. _drain_pending في نهاية
+    # الحلقة يبني النتائج بترتيب الإرسال الأصلي حصراً — لا تغيير في ترتيب
+    # results عن السلوك المتسلسل السابق.
+    from concurrent.futures import ThreadPoolExecutor
+    _ai_executor = ThreadPoolExecutor(max_workers=3)
+    _in_flight = []  # [(future, items)] بترتيب الإرسال
 
-    def _flush():
-        """يُعالج الـ pending batch ويضيف النتائج مباشرة — محمي من الأخطاء"""
-        if not pending:
-            return
-        try:
-            idxs = _ai_batch(pending)
-        except Exception:
+    def _apply_batch(items, idxs):
+        """يبني صفوف النتائج لعناصر دفعة AI واحدة (idxs=None ⇒ fallback fuzzy) — محمي من الأخطاء"""
+        if idxs is None:
             # فشل AI → fallback: استخدم أفضل مرشح fuzzy
             idxs = []
-            for it in pending:
+            for it in items:
                 cands = it.get("candidates", [])
                 if cands and cands[0].get("score", 0) >= 88:
                     idxs.append(0)
                 else:
                     idxs.append(-1)
-        for j, it in enumerate(pending):
+        for j, it in enumerate(items):
             try:
                 # ✅ إصلاح: idxs أقصر → -1 (لا تطابق) لا index 0
                 ci = idxs[j] if j < len(idxs) else -1
@@ -2925,8 +2927,27 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
                 except Exception:
                     pass
                 continue
-        pending.clear()
         # ✅ إصلاح #2: حذف time.sleep(0.5) — مخالف لقواعد Streamlit Main Thread
+
+    def _flush():
+        """يرسل الدُفعة المعلّقة الحالية لخيط خلفي فوراً (لا حجب) ويُفرغ pending."""
+        if not pending:
+            return
+        items = list(pending)
+        pending.clear()
+
+        def _call():
+            try:
+                return _ai_batch(items)
+            except Exception:
+                return None
+        _in_flight.append((_ai_executor.submit(_call), items))
+
+    def _drain_pending():
+        """ينتظر كل دُفعات AI المُرسَلة ويبني نتائجها بترتيب الإرسال الأصلي (لا تغيير في ترتيب results)."""
+        for fut, items in _in_flight:
+            _apply_batch(items, fut.result())
+        _in_flight.clear()
 
     def _cell_clean(r, col):
         if not col:
@@ -3119,6 +3140,8 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
             progress_callback((i + 1) / total, results)
 
     _flush()
+    _drain_pending()
+    _ai_executor.shutdown(wait=True)
 
     # ── Phase 0: end-of-run ledger sweep + invariant check ───────────────
     try:
