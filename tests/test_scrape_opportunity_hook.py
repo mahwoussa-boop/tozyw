@@ -71,6 +71,7 @@ def test_scrape_all_rebuilds_once_at_round_end(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(opp, "rebuild_opportunity_scores",
                         lambda *a, **k: (calls.append(1), 5)[1])
+    monkeypatch.setattr(svc, "rebuild_new_products_cache", lambda: 0)
     results = svc.scrape_all()
     assert results == {"m1": 2, "m2": 2, "m3": 2}
     assert calls == [1]  # مرة واحدة فقط — لا لكل منافس

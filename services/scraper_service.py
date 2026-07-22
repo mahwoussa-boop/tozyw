@@ -485,6 +485,16 @@ class ScraperService:
                     )
                 except Exception as exc:
                     logger.warning("إعادة بناء كاش الفرص فشلت (تجاهل): %s", exc)
+                # ── كاش «جديد عند المنافسين» (هـ1-تابع) — نهاية الجولة، تجاهل الخطأ ──
+                try:
+                    _t0 = time.time()
+                    _nnp = self.rebuild_new_products_cache()
+                    logger.info(
+                        "🆕 كاش المنتجات الجديدة (نهاية الجولة): %d صفّ في %.0fs",
+                        _nnp, time.time() - _t0,
+                    )
+                except Exception as exc:
+                    logger.warning("إعادة بناء كاش المنتجات الجديدة فشلت (تجاهل): %s", exc)
                 # ── كاش «أكبر منافس» (وسم الأقوى تقييماً) — نهاية الجولة، تجاهل الخطأ ──
                 try:
                     from services.top_competitor_service import rebuild_top_competitor
@@ -656,6 +666,71 @@ class ScraperService:
         )
         params.append(int(limit))
         return self._query(sql, tuple(params))
+
+    def new_products_cached(self, competitor: Optional[str] = None, limit: int = 10000) -> list[dict[str, Any]]:
+        """يقرأ ``new_products_cache`` (هـ1-تابع: ``rebuild_new_products_cache`` وقت
+        الكشط) بدل تشغيل JOIN حيّ ثقيل (~9-12s على 430k صف، قياس 2026-07-22) عند كل
+        فتح صفحة. غياب الكاش (قبل أول جولة كشط بعد هذا الإصدار) ⇒ رجوع آمن للاستعلام
+        الحيّ (بطيء لكن صحيح) — لا صفحة فارغة خطأً."""
+        import sqlite3
+        if not Path(self._db).exists():
+            return []
+        try:
+            con = sqlite3.connect(
+                "file:" + str(self._db).replace("\\", "/") + "?mode=ro", uri=True)
+            try:
+                has_cache = con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='new_products_cache'"
+                ).fetchone()
+            finally:
+                con.close()
+        except Exception:
+            has_cache = None
+        if not has_cache:
+            return self.new_products(competitor=competitor, limit=limit)
+        where = ["1=1"]
+        params: list[Any] = []
+        if competitor:
+            where.append("competitor = ?")
+            params.append(competitor)
+        sql = (f"SELECT competitor, product_name, price, image_url, product_url, brand,"
+               f" first_seen_at FROM new_products_cache WHERE {' AND '.join(where)}"
+               " ORDER BY first_seen_at DESC LIMIT ?")
+        params.append(int(limit))
+        return self._query(sql, tuple(params))
+
+    def rebuild_new_products_cache(self) -> int:
+        """يعيد بناء ``new_products_cache`` (نتيجة «منذ آخر كشطة» الثقيلة) وقت
+        الكشط — نفس نمط ``rebuild_opportunity_scores`` (DROP+CREATE+INSERT ذرّي
+        داخل BEGIN صريح؛ فشل ⇒ تراجع كامل فيبقى الكاش القديم سليماً)."""
+        import sqlite3
+        if not Path(self._db).exists():
+            return 0
+        try:
+            rows = self.new_products(limit=10000)  # الاستعلام الحيّ الثقيل — مرة واحدة هنا فقط
+            con = sqlite3.connect(self._db)
+            try:
+                with con:
+                    con.execute("BEGIN")
+                    con.execute("DROP TABLE IF EXISTS new_products_cache")
+                    con.execute(
+                        "CREATE TABLE new_products_cache (competitor TEXT, product_name TEXT,"
+                        " price REAL, image_url TEXT, product_url TEXT, brand TEXT,"
+                        " first_seen_at TEXT)"
+                    )
+                    con.execute(
+                        "CREATE INDEX idx_npc_competitor ON new_products_cache(competitor)")
+                    con.executemany(
+                        "INSERT INTO new_products_cache VALUES (?,?,?,?,?,?,?)",
+                        [(r["competitor"], r["product_name"], r["price"], r["image_url"],
+                          r["product_url"], r["brand"], r["first_seen_at"]) for r in rows],
+                    )
+                return len(rows)
+            finally:
+                con.close()
+        except Exception as exc:
+            logger.warning("إعادة بناء كاش المنتجات الجديدة فشلت (تجاهل): %s", exc)
+            return 0
 
     def out_of_stock(self, competitor: Optional[str] = None, limit: int = 500) -> list[dict[str, Any]]:
         where = ["availability = 0"]

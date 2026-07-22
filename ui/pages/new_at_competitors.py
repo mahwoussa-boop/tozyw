@@ -343,9 +343,14 @@ def render(state: AppState, scraper: ScraperService) -> None:
 
     if mode == "new":
         period_label = f3.selectbox("📅 الفترة", list(_PERIODS.keys()), key="nac_period")
-        rows = scraper.new_products(
-            competitor=competitor, since_days=_PERIODS[period_label], limit=10000,
-        )
+        since_days = _PERIODS[period_label]
+        if since_days is None:
+            # هـ1-تابع: فرع «منذ آخر كشطة» الافتراضي كان JOIN حيّاً ثقيلاً (~9-12s)
+            # على 430k صف؛ يُقرأ الآن من كاش مُعاد بناؤه وقت الكشط (رجوع آمن للحيّ
+            # إن غاب الكاش — انظر new_products_cached).
+            rows = scraper.new_products_cached(competitor=competitor, limit=10000)
+        else:
+            rows = scraper.new_products(competitor=competitor, since_days=since_days, limit=10000)
     else:
         period_label = ""
         rows = scraper.out_of_stock(competitor=competitor, limit=10000)
