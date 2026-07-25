@@ -43,6 +43,24 @@ if (Test-Path -LiteralPath $Stop) {
     Write-Host '  · مُسح علم الإيقاف (كان سيمنع عودة الخادم)'
 }
 
+# منع الصفحات المنبثقة (2026-07-25): مهمة MahwousServer تشغّل «تشغيل-مهووس.bat»
+# نفسه، وفيه `start "" http://localhost:8502`. والمراقب يعيد التشغيل عند كل فشل
+# نبض ⇒ كل مرّة تنبثق صفحة جديدة في وجه المالك (ستّ في ساعة). تمرير العلامة
+# noweb يُسكت الفتح **للمهمة وحدها**؛ نقر المالك على الملف يبقى يفتح الصفحة.
+# يُضبط من هنا لأن تعديل مهمة مرفوعة يلزمه رفع صلاحيات، وهذا السكربت يُشغَّل
+# عبر «أعد-تشغيل-الخادم.bat» الذي يرفعها أصلاً.
+$act = (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue).Actions[0]
+if ($act -and $act.Arguments -notmatch 'noweb') {
+    try {
+        Set-ScheduledTask -TaskName $Task -ErrorAction Stop -Action (
+            New-ScheduledTaskAction -Execute $act.Execute -Argument 'noweb'
+        ) | Out-Null
+        Write-Host '  · أُوقفت الصفحات المنبثقة (المهمة تمرّر noweb الآن)'
+    } catch {
+        Write-Host '  ⚠️ تعذّر ضبط noweb على المهمة — قد تظل صفحة تنبثق عند كل إعادة تشغيل.'
+    }
+}
+
 $killFailed = $false
 foreach ($c in (Get-NetTCPConnection -LocalPort 8502 -State Listen -ErrorAction SilentlyContinue)) {
     try { Stop-Process -Id $c.OwningProcess -Force -ErrorAction Stop }

@@ -11,10 +11,22 @@ if %errorlevel% neq 0 (
     exit /b
 )
 
+REM ---- علامة noweb: لا تفتح صفحة متصفّح. تمرّرها مهمة MahwousServer، لأن
+REM      المراقب يعيد التشغيل عند كل فشل نبض فكانت كل مرّة تفتح صفحة جديدة
+REM      في وجه المالك (ستّ صفحات في ساعة، 2026-07-25). النقر اليدوي يبقى
+REM      كما هو: بلا العلامة ⇒ تُفتح الصفحة. ----
+set "NOWEB="
+if /i "%~1"=="noweb" set "NOWEB=1"
+if /i "%~2"=="noweb" set "NOWEB=1"
+
 REM ---- relaunch minimized (keeps it out of the way; still in the taskbar
 REM      if you need to check on it). "min" marker avoids relaunch looping. ----
 if not "%~1"=="min" (
-    start "" /min "%~f0" min
+    if defined NOWEB (
+        start "" /min "%~f0" min noweb
+    ) else (
+        start "" /min "%~f0" min
+    )
     exit /b
 )
 
@@ -106,7 +118,7 @@ echo ====================================================
 echo.
 
 set "DATA_DIR=%~dp0data"
-start "" http://localhost:8502
+if not defined NOWEB start "" http://localhost:8502
 
 REM ---- auto-restart on crash; the stop button (ايقاف-مهووس.bat)
 REM      drops data\.stop_requested so the loop exits cleanly ----
