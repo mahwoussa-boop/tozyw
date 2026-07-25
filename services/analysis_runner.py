@@ -250,7 +250,13 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
         _phase("missing", catalog_rows=int(len(our_df)))
         missing_df, mstats = run_missing_analysis(container, our_df)
 
-        _phase("matching", missing_rows=int(len(missing_df)))
+        # تكافؤ المسارين: القصّ الصامت لحارس الذاكرة يُبلَّغ من هنا أيضاً، لا من
+        # app.py وحده — هذا المشغّل هو المسار الفعلي لكل تحليل طويل.
+        _phase(
+            "matching", missing_rows=int(len(missing_df)),
+            missing_capped=bool(mstats.get("capped")),
+            missing_cap_limit=int(mstats.get("cap_limit", 0) or 0),
+        )
         sections, result, missing_clean, astats = run_pricing_analysis(
             container, our_df, missing_df=missing_df,
         )

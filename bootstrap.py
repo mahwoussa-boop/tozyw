@@ -256,9 +256,8 @@ def run_missing_analysis(
     names = our_df[ncol].dropna().astype(str)
     names = names[names.str.strip() != ""].tolist()
     matching = container.matching_for(names)
-    candidates, _total = CompetitorIntelligence(db_path=db_path).find_missing_products(
-        our_df, page=0, per_page=1_000_000,
-    )
+    _ci = CompetitorIntelligence(db_path=db_path)
+    candidates, _total = _ci.find_missing_products(our_df, page=0, per_page=1_000_000)
     # فهرس اسم←ماركة يُبنى مرة واحدة لكل تشغيل — يفعّل قاعدة R3 في المصنع.
     from services.reclassify_missing import build_our_brand_index
     rows = container.missing_for(
@@ -272,6 +271,9 @@ def run_missing_analysis(
         "cached": False, "rows": len(missing_df),
         "candidates": len(candidates), "our_products": len(names),
         "confirmed_missing": green, "review": len(missing_df) - green,
+        # قصّ حارس الذاكرة: يُمرَّر ليُعرَض للمالك — لا ليُدفن في سجلّ.
+        "capped": bool(getattr(_ci, "last_capped", False)),
+        "cap_limit": int(getattr(_ci, "last_cap_limit", 0) or 0),
     }
 
 

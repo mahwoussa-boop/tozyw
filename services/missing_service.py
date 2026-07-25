@@ -177,14 +177,34 @@ class MissingService:
                 merged[bare] = (cand, price)
         return merged
 
+    def _eligible(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """يُسقط غير الصالح **قبل** الدمج — كل مرشّح يُحاكَم باسمه وسعره هو.
+
+        لماذا قبل الدمج (تشخيص 2026-07-26): ``miss_bare`` يُسقط الأرقام فتنهار كل
+        أحجام المنتج في اسم مجرّد واحد، و``_dedup`` يُبقي **الأرخص** — وهو غالباً
+        «عيّنة 1مل». ثم كان ``is_non_perfume`` يُسقط ذلك الفائز لأنه «ميني <10مل»
+        ⇒ **تختفي العائلة كلها** ومعها الزجاجة الأصلية. قياس على القاعدة الحيّة:
+        ``dior sauvage`` = 149 منتجاً (8–1,411 ر.س) يفوز بها سامبل 1مل بـ8 ر.س
+        فتُسقَط جميعاً؛ وكذلك ``dior هوم`` 140 · ``versace eros`` 120 ·
+        ``burberry هيرو`` 121 — وكلها غائبة عن المفقودات رغم أننا لا نملكها.
+
+        التصفية أولاً تجعل الأرخص **الصالح** هو الفائز، فتظهر العائلة بسعرها
+        الحقيقي. ``_dedup`` نفسه لم يُمَس (#PRESERVED_LOGIC) — تغيّر ما يُغذّى به فقط.
+        """
+        out: list[dict[str, Any]] = []
+        for cand in candidates:
+            name = str(cand.get("product_name", "") or "")
+            price = float(cand.get("min_price", 0) or 0)
+            dropped, _reason = is_non_perfume(name, price, self._ck)
+            if not dropped:
+                out.append(cand)
+        return out
+
     def compute(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """يُنتج صفوف المفقودات. OWNED يُسقَط، REVIEW/MISSING يبقيان."""
         rows: list[dict[str, Any]] = []
-        for cand, price in self._dedup(candidates).values():
+        for cand, price in self._dedup(self._eligible(candidates)).values():
             name = str(cand.get("product_name", "") or "")
-            dropped, _reason = is_non_perfume(name, float(price or 0), self._ck)
-            if dropped:
-                continue
             outcome = self._match.evaluate(name, str(cand.get("brand", "") or ""))
             if outcome.ownership is Ownership.OWNED:
                 continue  # نملكه باسم مختلف ⇒ ليس مفقوداً

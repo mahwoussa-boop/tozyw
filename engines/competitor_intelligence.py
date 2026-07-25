@@ -404,6 +404,11 @@ class CompetitorIntelligence:
                     m["image_urls"] = r["image_urls"]
                 m["suggested_price"] = max(0, m["min_price"] - 1)
 
+        # يُقرأ من الخارج ليصل القصّ إلى **واجهة المالك** لا إلى سجلّ لا يفتحه.
+        # (تشخيص 2026-07-26: الحارس امتلأ عند 250,000 وقصّ ~96,000 منتجاً بصمت
+        # لأشهر — فاختفت الشريحة الغالية كلها وبقي أعلى سعر 402.5 ر.س.)
+        self.last_capped = _capped
+        self.last_cap_limit = _MAX_UNIQUE
         if _capped:
             log.warning(
                 "find_missing: بلغ سقف المفقودات الفريدة %d (MISSING_MAX_UNIQUE) — "
