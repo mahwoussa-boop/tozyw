@@ -19,7 +19,54 @@ import pandas as pd
 from conf.constants import DATA_DIR
 
 _STATE_KEY = "_app_state_v2"
-_SNAPSHOT_PATH = DATA_DIR / "ui_session.json"
+_SNAPSHOT_PATH = DATA_DIR / "ui_session.json"   # الصيغة القديمة (ملف واحد) — تُقرأ للترحيل فقط
+_META_NAME = "_meta.json"
+_FORMAT = 3
+
+# أسماء ملفّات آمنة (مفاتيح الأقسام إنجليزية، لكن لا نراهن على ذلك)
+_SAFE_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+)
+
+
+def _snapshot_dir() -> str:
+    """مجلّد اللقطة (صيغة 3): ``data/ui_session/``.
+
+    مشتقّ من ``_SNAPSHOT_PATH`` **عمداً**: اختبارات المستودع ترقّع ذلك المسار وحده
+    لعزل اللقطة الحيّة (``tests/conftest.py``)، فاشتقاق المجلّد منه يُبقي العزل
+    عاملاً بلا تعديل أي اختبار. يقبل str أو Path (اختباران يمرّران str).
+    """
+    return os.path.splitext(str(_SNAPSHOT_PATH))[0]
+
+
+def _frame_file(key: str) -> str:
+    """اسم ملف آمن لمفتاح إطار (``sections.price_raise`` ⇒ ``sections.price_raise.json``)."""
+    return "".join(c if c in _SAFE_CHARS else "_" for c in key) + ".json"
+
+
+def _atomic_write(path: str, text: str) -> None:
+    """كتابة ذرّية: ملف مؤقّت ثم ``os.replace`` — لا يوجد ملف نصف مكتوب أبداً."""
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def _frame_fingerprint(df: pd.DataFrame) -> tuple:
+    """بصمة رخيصة تجيب: هل تغيّر هذا الإطار منذ آخر كتابة؟ (هوية · طول · أعمدة).
+
+    #PRESERVED_LOGIC: صحّتها مبنيّة على أن الواجهة **تستبدل** الإطار بكائن جديد
+    ولا تعدّله في مكانه. مُتحقَّق منه بـgrep (2026-07-25): صفر ``.at[]`` أو
+    ``inplace=True`` على ``state.sections`` / ``state.missing_df`` /
+    ``state.our_catalog`` في المستودع كلّه؛ الموضعان الوحيدان في
+    ``ui/pages/missing.py`` يعملان على ``view_df.loc[...].copy()``.
+    يحرس هذا الافتراضَ ``tests/test_snapshot_split.py``.
+
+    لماذا ليست بصمة محتوى: ``pd.util.hash_pandas_object`` **ينهار** على الأقسام
+    الخمسة كلّها (خلايا تحوي قوائم: ``TypeError: unhashable type: 'list'``)
+    ويكلّف 0.47s لكل نقرة — قياس 2026-07-25.
+    """
+    return (id(df), int(len(df)), tuple(str(c) for c in df.columns))
 
 
 def _serialize_snapshot(snapshot: dict) -> dict:
@@ -76,6 +123,75 @@ def _deserialize_snapshot(data: dict) -> dict:
         else:
             result[key] = value
     return result
+
+def snapshot_exists() -> bool:
+    """هل توجد لقطة محفوظة على القرص (بأيّ صيغة)؟"""
+    return (os.path.exists(os.path.join(_snapshot_dir(), _META_NAME))
+            or os.path.exists(str(_SNAPSHOT_PATH)))
+
+
+def snapshot_size_bytes() -> int:
+    """حجم اللقطة الكلّي بالبايت (مجموع ملفّات المجلّد، أو الملف القديم)."""
+    dirpath = _snapshot_dir()
+    if os.path.exists(os.path.join(dirpath, _META_NAME)):
+        total = 0
+        for name in os.listdir(dirpath):
+            try:
+                total += os.path.getsize(os.path.join(dirpath, name))
+            except OSError:
+                pass
+        return total
+    try:
+        return os.path.getsize(str(_SNAPSHOT_PATH))
+    except OSError:
+        return 0
+
+
+def load_snapshot_raw() -> dict:
+    """يعيد اللقطة بالشكل **الخام القديم** من أيّ صيغة على القرص — جسر توافق.
+
+    أدوات التقارير (``scripts/perf_baseline`` · ``redistribution_dryrun`` ·
+    ``report_c5_brand_category_fixes`` · ``_run_review_full`` · ``e2e_health_check``)
+    كانت تفتح ``ui_session.json`` مباشرةً بـ``json.load``. بعد تقسيم اللقطة
+    (صيغة 3) تستدعي هذه الدالة بدلاً منه فتحصل على **نفس البنية حرفياً**
+    (``{"__type__": "DataFrame", "data": "..."}``) دون تغيير منطقها ودون
+    تحميل pandas. يعيد ``{}`` إن لم توجد لقطة.
+    """
+    dirpath = _snapshot_dir()
+    meta_path = os.path.join(dirpath, _META_NAME)
+    if not os.path.exists(meta_path):
+        try:
+            with open(str(_SNAPSHOT_PATH), "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except Exception:
+            return {}
+    try:
+        with open(meta_path, "r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+        out: dict = {"our_catalog": None, "missing_df": None, "sections": {}}
+        for key, fname in (meta.get("frames") or {}).items():
+            fpath = os.path.join(dirpath, str(fname))
+            if not os.path.exists(fpath):
+                continue
+            with open(fpath, "r", encoding="utf-8") as handle:
+                payload = {"__type__": "DataFrame", "data": handle.read()}
+            if key.startswith("sections."):
+                out["sections"][key[len("sections."):]] = payload
+            else:
+                out[key] = payload
+        out["sections"].update(meta.get("sections_other") or {})
+        ar = meta.get("analysis_results")
+        out["analysis_results"] = (
+            {"__type__": "pydantic", "class": ar["class"], "data": ar["data"]}
+            if isinstance(ar, dict) and "class" in ar else None
+        )
+        for key in ("processed_price_skus", "processed_missing_urls", "hidden_products"):
+            out[key] = {"__type__": "set", "data": list(meta.get(key) or [])}
+        out["processed_log"] = list(meta.get("processed_log") or [])
+        return out
+    except Exception:
+        return {}
+
 
 # رموز روابط غير صالحة: لا تُعدّ «رابط منتج مُعالَج». str(NaN)=="nan" لرابط مفقود،
 # ولو دخلت المجموعة لطابقت كل صفّ بلا رابط فأخفت كل المفقودات.
@@ -160,6 +276,12 @@ class AppState:
     sections: dict[str, Any] = field(default_factory=dict)
     missing_df: Optional[pd.DataFrame] = None
 
+    # بصمات آخر كتابة لكل إطار — تُبقي ``persist_results`` كاتباً لما تغيّر فقط.
+    # ``init=False``: ليست جزءاً من واجهة البناء ولا تُحفظ على القرص.
+    _frame_fp: dict[str, tuple] = field(
+        default_factory=dict, init=False, repr=False, compare=False,
+    )
+
     # ── الحذف الناعم (مفاتيح مستقرّة) ──
     def hide(self, product_name: str) -> None:
         self.hidden_products.add(stable_key(product_name))
@@ -224,11 +346,24 @@ class AppState:
         ]
 
     # ── الحفظ الدائم على القرص (يَنجو من إعادة التشغيل) ──
-    def persist_results(self) -> bool:
-        """يحفظ نتائج التحليل الثقيلة على القرص: كتالوج + أقسام + مفقودات + نتيجة.
+    def persist_results(self, *, full: bool = False) -> bool:
+        """يحفظ نتائج التحليل على القرص: **ملفّ لكل إطار** + ``_meta.json`` صغير.
 
-        كتابة ذرّية (ملف مؤقت ثم استبدال). يُستدعى مرة بعد كل تحليل ناجح فقط
-        (لا في كل تفاعل) كي لا يُبطئ الواجهة. يُرجع True عند نجاح الكتابة.
+        ⚠️ **تصحيح توثيق (2026-07-25):** الادّعاء السابق «يُستدعى مرة بعد كل تحليل
+        ناجح فقط (لا في كل تفاعل)» كان **خاطئاً** — grep يُظهر ~22 موضع نداء في
+        الواجهة: كل إرسال سعر · إخفاء · قرار مراجعة · سلة محذوفات · إعادة توزيع.
+        فكان كل نقرة تُعيد كتابة اللقطة كاملة (72.8 م.ب) بكلفة **1.42 ثانية**
+        مقيسة (تسلسل 0.61s + ``json.dumps`` 1.21s تُهرّب النصّ المُرمَّز مرّة ثانية
+        + كتابة قرص 0.33s).
+
+        لذلك: ملفّ مستقلّ لكل إطار بنفس حمولة ``to_json(orient="split")`` حرفياً
+        (صفر تغيّر في الأنواع)، ويُكتب **ما تغيّر فقط** بدلالة ``_frame_fingerprint``.
+        قياس ما بعد التغيير على اللقطة الحيّة: إخفاء منتج 0.009s · قرار مراجعة
+        0.041s · قرار في أكبر قسم 0.316s.
+
+        ``full=True`` يُجبر كتابة كل الإطارات (بعد تحليل جديد، وعند الترحيل من
+        الصيغة القديمة). كل ملف يُكتب ذرّياً، و``_meta.json`` يُكتب **أخيراً** فلا
+        يُعلَن إطار قبل أن يوجد ملفّه. يُرجع True عند نجاح الكتابة.
         """
         if not self.sections:
             return False
@@ -240,31 +375,149 @@ class AppState:
                  if c in getattr(oc, "columns", ())]
         if oc is not None and _slim:
             oc = oc.drop(columns=_slim)
-        snapshot = {
-            "our_catalog": oc,
-            "sections": self.sections,
-            "missing_df": self.missing_df,
-            "analysis_results": self.analysis_results,
-            "processed_price_skus": self.processed_price_skus,
-            "processed_missing_urls": self.processed_missing_urls,
-            "hidden_products": self.hidden_products,
-            "processed_log": self.processed_log,
-        }
-        tmp = f"{_SNAPSHOT_PATH}.tmp"
+
+        frames: dict[str, pd.DataFrame] = {}
+        others: dict[str, Any] = {}     # قيم أقسام ليست DataFrame (تبقى في _meta)
+        if isinstance(oc, pd.DataFrame):
+            frames["our_catalog"] = oc
+        if isinstance(self.missing_df, pd.DataFrame):
+            frames["missing_df"] = self.missing_df
+        for key, val in self.sections.items():
+            if isinstance(val, pd.DataFrame):
+                frames[f"sections.{key}"] = val
+            else:
+                others[str(key)] = val
+
+        dirpath = _snapshot_dir()
         try:
-            os.makedirs(os.path.dirname(_SNAPSHOT_PATH), exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as handle:
-                json.dump(_serialize_snapshot(snapshot), handle, ensure_ascii=False)
-            os.replace(tmp, _SNAPSHOT_PATH)
+            os.makedirs(dirpath, exist_ok=True)
+            files: dict[str, str] = {}
+            for key, frame in frames.items():
+                fname = _frame_file(key)
+                fpath = os.path.join(dirpath, fname)
+                fingerprint = _frame_fingerprint(frame)
+                if (full or self._frame_fp.get(key) != fingerprint
+                        or not os.path.exists(fpath)):
+                    _atomic_write(
+                        fpath, frame.to_json(orient="split", force_ascii=False),
+                    )
+                    self._frame_fp[key] = fingerprint
+                files[key] = fname
+
+            ar = self.analysis_results
+            meta = {
+                "__format__": _FORMAT,
+                "frames": files,
+                "sections_other": others,
+                "analysis_results": (
+                    {"class": ar.__class__.__name__, "data": ar.model_dump(mode="json")}
+                    if hasattr(ar, "model_dump") else None
+                ),
+                "processed_price_skus": sorted(self.processed_price_skus),
+                "processed_missing_urls": sorted(self.processed_missing_urls),
+                "hidden_products": sorted(self.hidden_products),
+                "processed_log": self.processed_log,
+            }
+            _atomic_write(
+                os.path.join(dirpath, _META_NAME),
+                json.dumps(meta, ensure_ascii=False),
+            )
+            self._prune_stale_frames(dirpath, set(files.values()))
             return True
         except Exception:
             import logging
             logging.getLogger("state_manager").exception("persist_results فشل حفظ اللقطة")
             return False
 
+    @staticmethod
+    def _prune_stale_frames(dirpath: str, keep: set[str]) -> None:
+        """يحذف ملفّات إطارات لم تعد ضمن اللقطة (قسم اختفى بين تحليلين). محروس."""
+        allowed = set(keep) | {_META_NAME}
+        try:
+            names = os.listdir(dirpath)
+        except OSError:
+            return
+        for name in names:
+            if name.endswith(".json") and name not in allowed:
+                try:
+                    os.remove(os.path.join(dirpath, name))
+                except OSError:
+                    pass
+
     def restore_results(self) -> bool:
-        """يستعيد آخر نتائج محفوظة من القرص إن خلت الجلسة منها. يُرجع True عند الاستعادة."""
-        if self.sections or not os.path.exists(_SNAPSHOT_PATH):
+        """يستعيد آخر نتائج محفوظة من القرص إن خلت الجلسة منها. يُرجع True عند الاستعادة.
+
+        يقرأ صيغة 3 (المجلّد) أولاً؛ فإن غابت قرأ الملف الواحد القديم و**رحّل**
+        اللقطة تلقائياً إلى الصيغة الجديدة — فلا يفقد المالك تحليله عند الترقية.
+        """
+        if self.sections:
+            return False
+        if self._restore_v3():
+            return True
+        if self._restore_legacy():
+            self.persist_results(full=True)
+            self._retire_legacy_file()
+            return True
+        return False
+
+    def _restore_v3(self) -> bool:
+        """يقرأ صيغة المجلّد (ملف لكل إطار). يعيد False إن غابت أو تعذّرت."""
+        dirpath = _snapshot_dir()
+        meta_path = os.path.join(dirpath, _META_NAME)
+        if not os.path.exists(meta_path):
+            return False
+        try:
+            with open(meta_path, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            files = meta.get("frames") or {}
+            loaded: dict[str, pd.DataFrame] = {}
+            for key, fname in files.items():
+                fpath = os.path.join(dirpath, str(fname))
+                if not os.path.exists(fpath):
+                    continue
+                with open(fpath, "r", encoding="utf-8") as handle:
+                    loaded[key] = pd.read_json(
+                        io.StringIO(handle.read()), orient="split",
+                    )
+            sections: dict[str, Any] = {
+                key[len("sections."):]: frame
+                for key, frame in loaded.items() if key.startswith("sections.")
+            }
+            sections.update(meta.get("sections_other") or {})
+            if not sections:
+                return False
+
+            self.our_catalog = loaded.get("our_catalog")
+            self.missing_df = loaded.get("missing_df")
+            self.sections = sections
+            ar = meta.get("analysis_results")
+            self.analysis_results = None
+            if isinstance(ar, dict):
+                if ar.get("class") == "AnalysisResult":
+                    from core.models import AnalysisResult
+                    self.analysis_results = AnalysisResult.model_validate(ar["data"])
+                else:
+                    self.analysis_results = ar.get("data")
+            self.processed_price_skus = set(meta.get("processed_price_skus") or [])
+            self.processed_missing_urls = {
+                str(u).strip() for u in (meta.get("processed_missing_urls") or [])
+                if str(u).strip().lower() not in _JUNK_LINK_TOKENS
+            }
+            self.hidden_products = set(meta.get("hidden_products") or [])
+            self.processed_log = list(meta.get("processed_log") or [])
+            # ما على القرص يطابق ما في الذاكرة الآن ⇒ ابصمه كي لا تُعيد أوّلُ
+            # نقرةٍ كتابةَ كل الإطارات بلا سبب.
+            self._frame_fp = {
+                key: _frame_fingerprint(frame) for key, frame in loaded.items()
+            }
+            self._reconcile_section_counts()
+            return True
+        except Exception:
+            return False
+
+    def _restore_legacy(self) -> bool:
+        """يقرأ الصيغة القديمة (``ui_session.json`` ملفاً واحداً). للترحيل فقط."""
+        if not os.path.exists(_SNAPSHOT_PATH):
             return False
         try:
             with open(_SNAPSHOT_PATH, "r", encoding="utf-8") as handle:
@@ -286,6 +539,20 @@ class AppState:
         self.processed_log = list(snap.get("processed_log") or [])
         self._reconcile_section_counts()
         return True
+
+    @staticmethod
+    def _retire_legacy_file() -> None:
+        """يُعيد تسمية الملف القديم بعد ترحيل ناجح — يبقى شبكةَ أمان ولا يُقرأ ثانيةً.
+
+        لا يُحذف (المتجر حيّ)، ولا يبقى باسمه القديم كي لا تظنّه أداةُ نسخٍ حيّاً.
+        """
+        src = str(_SNAPSHOT_PATH)
+        if not os.path.exists(src):
+            return
+        try:
+            os.replace(src, f"{src}.pre-v3")
+        except OSError:
+            pass
 
     def _reconcile_section_counts(self) -> None:
         """يُصلح عدّاد لوحة التحكم إن تجمّد عن الأقسام الحيّة (لقطة قديمة).
@@ -324,6 +591,9 @@ class AppState:
 
     def _normalize(self) -> None:
         """يضمن أنواع المجموعات (حماية من حالة قديمة تالفة)."""
+        # كائن حالة نجا في الجلسة من نسخة كود أقدم لا يحمل هذا الحقل.
+        if not isinstance(getattr(self, "_frame_fp", None), dict):
+            self._frame_fp = {}
         self.hidden_products = set(self.hidden_products or set())
         self.processed_price_skus = set(self.processed_price_skus or set())
         # تنظيف الروابط الملوّثة من حالة قديمة ("nan"/""/...) — تُخفي كل المفقودات.

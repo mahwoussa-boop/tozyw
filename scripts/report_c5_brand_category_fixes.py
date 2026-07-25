@@ -60,12 +60,13 @@ CASES = [
 
 
 def main() -> int:
-    if not SNAPSHOT.exists():
+    # اللقطة صارت مجلّداً (صيغة 3) — جسر التوافق يعيد نفس البنية الخام القديمة.
+    from ui.state_manager import load_snapshot_raw, snapshot_exists
+
+    if not snapshot_exists():
         print(f"❌ لا لقطة حيّة عند {SNAPSHOT}")
         return 1
-    with open(SNAPSHOT, "r", encoding="utf-8") as f:
-        raw = json.load(f)
-    snap = _deserialize_snapshot(raw)
+    snap = _deserialize_snapshot(load_snapshot_raw())
     oc = snap.get("our_catalog")
     if oc is None or not hasattr(oc, "columns"):
         print("❌ لا عمود our_catalog في اللقطة")

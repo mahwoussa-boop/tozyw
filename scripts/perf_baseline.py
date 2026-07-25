@@ -41,9 +41,10 @@ def _time_ms(fn: Callable[[], Any], repeat: int = 3) -> tuple[float, Any]:
 
 
 def main() -> None:
-    snap_path = Path(DATA_DIR) / "ui_session.json"
-    with open(snap_path, "r", encoding="utf-8") as handle:
-        snap = json.load(handle)
+    # اللقطة صارت مجلّداً (صيغة 3) — جسر التوافق يعيد نفس البنية الخام القديمة.
+    from ui.state_manager import load_snapshot_raw
+
+    snap = load_snapshot_raw()
     our_catalog = snap.get("our_catalog")
     missing_df = snap.get("missing_df")
 

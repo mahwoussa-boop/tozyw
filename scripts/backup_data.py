@@ -29,15 +29,25 @@ def _sha256(path: Path) -> str:
 
 
 def _targets() -> list[Path]:
-    fixed = [DATA_DIR / "ui_session.json", DATA_DIR / "pricing_v18.db"]
+    # ``ui_session`` صار **مجلّداً** (صيغة 3: ملف لكل إطار) بدل ملف واحد —
+    # يُنسَخ كشجرة عبر copytree أدناه. الملف القديم إن بقي يُنسَخ كما كان.
+    fixed = [DATA_DIR / "ui_session", DATA_DIR / "ui_session.json",
+             DATA_DIR / "pricing_v18.db"]
     small = [p for p in sorted(DATA_DIR.glob("*.csv")) + sorted(DATA_DIR.glob("*.json"))
-             if p.stat().st_size <= SMALL_MAX]
+             if p.is_file() and p.stat().st_size <= SMALL_MAX]
     return [p for p in fixed + small if p.exists()]
+
+
+def _size(path: Path) -> int:
+    """حجم ملف، أو مجموع شجرة مجلّد (لقطة صيغة 3 مجلّد لا ملف)."""
+    if path.is_dir():
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    return path.stat().st_size
 
 
 def run(dest_root: Path | None = None, label: str = "") -> int:
     targets = _targets()
-    total = sum(p.stat().st_size for p in targets)
+    total = sum(_size(p) for p in targets)
     free = shutil.disk_usage(DATA_DIR).free
     print(f"المطلوب نسخه: {total/1024**2:,.1f}MB · الحر: {free/1024**3:.2f}GB")
     if free - total < MIN_FREE_AFTER:
@@ -48,6 +58,11 @@ def run(dest_root: Path | None = None, label: str = "") -> int:
     dest.mkdir(parents=True, exist_ok=True)
     for src in targets:
         out = dest / src.name
+        if src.is_dir():          # مجلّد اللقطة (صيغة 3): شجرة كاملة
+            shutil.copytree(src, out, dirs_exist_ok=True)
+            n = sum(1 for f in out.rglob("*") if f.is_file())
+            print(f"✅ {out.name:32} {_size(out)/1024**2:9,.2f}MB  ({n} ملفاً)")
+            continue
         if src.suffix == ".db":  # نسخة قاعدة متسقة: backup API، المصدر قراءة فقط
             con = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
             dst = sqlite3.connect(str(out))

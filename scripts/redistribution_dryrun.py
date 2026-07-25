@@ -28,8 +28,10 @@ def _score_range(s: float) -> str:
 
 
 def main() -> int:
-    with open(SNAPSHOT, "r", encoding="utf-8") as f:
-        snap = json.load(f)
+    # اللقطة صارت مجلّداً (صيغة 3) — جسر التوافق يعيد نفس البنية الخام القديمة.
+    from ui.state_manager import load_snapshot_raw
+
+    snap = load_snapshot_raw()
     md, oc = snap["missing_df"], snap.get("our_catalog")
     our_brands = build_our_brand_index(oc)
     green_n = int((md["مستوى_الثقة"] == "green").sum())

@@ -191,8 +191,8 @@ def main():
     state.analysis_results = result
     saved = state.persist_results()
     if saved:
-        from ui.state_manager import _SNAPSHOT_PATH
-        size = os.path.getsize(str(_SNAPSHOT_PATH)) if os.path.exists(str(_SNAPSHOT_PATH)) else 0
+        from ui.state_manager import snapshot_size_bytes  # اللقطة صارت مجلّداً (صيغة 3)
+        size = snapshot_size_bytes()
         print(f"       SAVED: {size:,} bytes")
     else:
         print(f"       ERROR: persist failed")

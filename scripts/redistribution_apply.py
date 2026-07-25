@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from conf.constants import COMPETITOR_DB_PATH
 from services.reclassify_missing import build_our_brand_index, bucket_of, propose
 from ui.components.comparison_card import _restore_stores  # #PRESERVED_LOGIC (قراءة فقط)
-from ui.state_manager import _SNAPSHOT_PATH, AppState
+from ui.state_manager import AppState
 
 EXPECTED = {"R1": 8251, "R2": 634, "R3": 5147, "R4": 9636}
 FINAL_GREEN, FINAL_REVIEW, TOTAL, ORIG_GREEN = 21081, 9636, 30717, 7049
@@ -40,7 +40,9 @@ def _canonical_map() -> dict[str, str]:
 
 
 def main() -> int:
-    size_before = os.path.getsize(_SNAPSHOT_PATH) if os.path.exists(_SNAPSHOT_PATH) else 0
+    from ui.state_manager import snapshot_size_bytes  # اللقطة صارت مجلّداً (صيغة 3)
+
+    size_before = snapshot_size_bytes()
     print(f"═══ حجم اللقطة قبل: {size_before/1024**2:,.2f}MB ═══")
 
     # a) تحميل عبر StateManager الرسمي
@@ -131,7 +133,7 @@ def main() -> int:
     state.missing_df = md
     if not state.persist_results():
         _abort("فشل persist_results")
-    size_after = os.path.getsize(_SNAPSHOT_PATH)
+    size_after = snapshot_size_bytes()
     print(f"f) ✅ حُفظت اللقطة · الحجم بعد: {size_after/1024**2:,.2f}MB "
           f"(تغيّر {(size_after-size_before)/1024**2:+,.2f}MB)")
     return 0

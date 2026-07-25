@@ -123,15 +123,15 @@ def check_ai_mini_run() -> dict:
     from pathlib import Path
     from conf.constants import DATA_DIR
 
-    snapshot_path = DATA_DIR / "ui_session.json"
+    # اللقطة صارت مجلّداً (صيغة 3) — نمرّ عبر جسر التوافق بدل فتح ملف مباشرةً.
+    from ui.state_manager import load_snapshot_raw, snapshot_exists
 
     # Try loading from snapshot
     review_df = pd.DataFrame()
-    if snapshot_path.exists():
+    if snapshot_exists():
         try:
             from ui.state_manager import _deserialize_snapshot
-            with open(snapshot_path, "r", encoding="utf-8") as f:
-                snap = _deserialize_snapshot(json.load(f))
+            snap = _deserialize_snapshot(load_snapshot_raw())
             sections = snap.get("sections", {})
             review_df = sections.get("review", pd.DataFrame())
             _info(f"Loaded review section: {len(review_df)} products")
@@ -238,15 +238,16 @@ def check_closed_loop() -> bool:
     import pandas as pd
     from conf.constants import DATA_DIR, COMPETITOR_DB_PATH
 
-    snapshot_path = DATA_DIR / "ui_session.json"
-    if not snapshot_path.exists():
+    # اللقطة صارت مجلّداً (صيغة 3) — جسر التوافق يعيد نفس البنية القديمة.
+    from ui.state_manager import load_snapshot_raw, snapshot_exists
+
+    if not snapshot_exists():
         _warn("No snapshot file - cannot verify closed loop")
         return False
 
     try:
         from ui.state_manager import _deserialize_snapshot
-        with open(snapshot_path, "r", encoding="utf-8") as f:
-            snap = _deserialize_snapshot(json.load(f))
+        snap = _deserialize_snapshot(load_snapshot_raw())
         sections = snap.get("sections", {})
         missing_df = snap.get("missing_df")
 

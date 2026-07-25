@@ -51,8 +51,11 @@ class DiskCache:
 
 def main():
     PROG.unlink(missing_ok=True)
-    with open(Path(DATA_DIR) / "ui_session.json", "r", encoding="utf-8") as f:
-        snap = json.load(f)
+    # اللقطة صارت مجلّداً (صيغة 3) — جسر التوافق + التفكيك يعطيان DataFrame فعلياً
+    # (السطر السابق كان يمرّر القاموس الخام ``{"__type__": ...}`` فيسقط على المفتاح).
+    from ui.state_manager import _deserialize_snapshot, load_snapshot_raw
+
+    snap = _deserialize_snapshot(load_snapshot_raw())
     mdf = snap["missing_df"]
     rows = mdf[mdf["مستوى_الثقة"].astype(str) == "review"].to_dict("records")
     total = len(rows)
