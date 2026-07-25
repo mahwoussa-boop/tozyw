@@ -45,6 +45,22 @@ def filter_discovered(found: list[dict], known_ids: list[int],
     return rows
 
 
+def added_message(name: str, store_id: int, saved: int | None) -> str:
+    """رسالة ما بعد إضافة متجر مكتشف — تقول ما حدث فعلاً لا ما نتمنّاه. خالصة.
+
+    ``saved is None`` ⇒ أُضيف بلا كشط (السلوك الافتراضي): تُذكر الجولة الليلية.
+    ``saved == 0``    ⇒ كُشط فعلاً ولم يُحفظ شيء — **لا يُقال «نجح»**، فمتجرٌ
+    بصفر منتجات إمّا فارغ وإمّا تغيّر عند المصدر، وكلاهما يستحق علم المالك.
+    """
+    who = f"«{name}» (#{store_id})"
+    if saved is None:
+        return f"أُضيف {who} — {_ADDED_NOT_SCRAPED}"
+    if saved <= 0:
+        return (f"أُضيف {who} وكُشط، لكن **لم يُحفظ أي منتج** — "
+                "قد يكون المتجر فارغاً أو تغيّر عند المصدر.")
+    return f"أُضيف {who} وكُشط فوراً: {saved:,} منتجاً محفوظاً."
+
+
 def _try_add_discovered(scraper: ScraperService, d: dict):
     """يحاول إضافة متجر مكتشف؛ يُرجع ``(المتجر، None)`` أو ``(None، الخطأ)``.
 
@@ -57,6 +73,18 @@ def _try_add_discovered(scraper: ScraperService, d: dict):
             f"https://mahally.com/stores/{d['store_id']}/",
         ), None
     except Exception as exc:                      # noqa: BLE001 — يُبلَّغ للمالك
+        return None, str(exc)
+
+
+def _scrape_after_add(scraper: ScraperService, comp) -> tuple[int | None, str]:
+    """يكشط متجراً أُضيف للتوّ. يُرجع ``(المحفوظ، خطأ)``.
+
+    فشل الكشط **لا يُلغي الإضافة** — المتجر بقي في القائمة وستلتقطه الجولة
+    الليلية. لذلك يُعاد الخطأ كتحذير لا كخطأ إضافة.
+    """
+    try:
+        return int(scraper.scrape_and_save(comp)), ""
+    except Exception as exc:                      # noqa: BLE001 — كشط لا إضافة
         return None, str(exc)
 
 
@@ -246,6 +274,14 @@ def _render_discovered(st: object, scraper: ScraperService,
         min_products = f1.number_input("حدّ أدنى للمنتجات", min_value=0, value=0,
                                        step=10, key="sc_disc_min")
         query = f2.text_input("بحث بالاسم أو المعرّف", key="sc_disc_q")
+        # الفجوة 1-هـ كاملةً: التنبيه وحده كان يشرح الانتظار، وهذا يُنهيه.
+        # افتراضه **مطفأ**: كشط متجر يأخذ ~12 ثانية، فالإضافة الجماعية بكشط
+        # قد تمتدّ دقائق — قرارٌ يُتّخذ لا يُفاجَأ به.
+        scrape_now = st.checkbox(
+            "🔄 اكشطه فور الإضافة (بدل انتظار الجولة الليلية)",
+            key="sc_disc_scrape_now",
+            help="كشط متجر واحد يأخذ ~12 ثانية. مع «أضِف المحدَّد» يُضرب في عددها.",
+        )
         rows = filter_discovered(found, known_ids, int(min_products), query)
         if not rows:
             st.info(f"لا متجر يطابق الفلتر (من {len(found)}) — خفّف الحدّ الأدنى أو امسح البحث.")
@@ -275,22 +311,39 @@ def _render_discovered(st: object, scraper: ScraperService,
                 if err:
                     st.error(err)
                 else:
-                    st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
-                    st.caption(_ADDED_NOT_SCRAPED)
+                    saved, scrape_err = None, ""
+                    if scrape_now:
+                        with st.spinner(f"جارٍ كشط «{comp.name}»…"):
+                            saved, scrape_err = _scrape_after_add(scraper, comp)
+                    st.success(added_message(comp.name, comp.mahally_store_id, saved))
+                    if scrape_err:
+                        st.warning(f"أُضيف المتجر لكن تعذّر كشطه الآن: {scrape_err}")
         render_pagination(view, "sc_disc")
 
         if selected and st.button(f"➕ أضِف المحدَّد ({len(selected)})",
                                   key="sc_disc_bulk", type="primary"):
-            done, failed = 0, []
-            for d in selected:
-                _comp, err = _try_add_discovered(scraper, d)
+            done, failed, scraped = 0, [], 0
+            bar = st.progress(0, text="جارٍ الإضافة…") if scrape_now else None
+            for i, d in enumerate(selected):
+                comp, err = _try_add_discovered(scraper, d)
                 if err:
                     failed.append(f"#{d['store_id']}: {err}")
-                else:
-                    done += 1
+                    continue
+                done += 1
+                if scrape_now:
+                    bar.progress(int((i + 1) / len(selected) * 100),
+                                 text=f"كشط «{comp.name}» ({i + 1}/{len(selected)})…")
+                    saved, scrape_err = _scrape_after_add(scraper, comp)
+                    if scrape_err:
+                        failed.append(f"#{d['store_id']}: أُضيف لكن تعذّر كشطه — {scrape_err}")
+                    else:
+                        scraped += int(saved or 0)
+            if bar is not None:
+                bar.progress(100, text="اكتمل")
             if done:
-                st.success(f"أُضيفت {done} متاجر")
-                st.caption(_ADDED_NOT_SCRAPED)
+                st.success(f"أُضيفت {done} متاجر" + (
+                    f" · كُشط منها {scraped:,} منتجاً" if scrape_now
+                    else f" — {_ADDED_NOT_SCRAPED}"))
             for msg in failed:
                 st.warning(msg)
 

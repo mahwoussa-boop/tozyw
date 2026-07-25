@@ -8,7 +8,13 @@
 import pytest
 
 from ui.components.pagination import paginate
-from ui.pages.scraper import _DISC_PER_PAGE, _try_add_discovered, filter_discovered
+from ui.pages.scraper import (
+    _DISC_PER_PAGE,
+    _scrape_after_add,
+    _try_add_discovered,
+    added_message,
+    filter_discovered,
+)
 
 
 def _store(sid: int, count: int, name: str = "", rc: int = 0) -> dict:
@@ -144,3 +150,41 @@ def test_bulk_partial_failure_counts_both_sides():
 @pytest.mark.parametrize("bad", [None, "", 0])
 def test_min_products_accepts_falsy_as_no_threshold(bad):
     assert len(filter_discovered(FOUND, [], min_products=bad)) == 4
+
+
+# ── الكشط الفوري بعد الإضافة (الفجوة 1-هـ، أُكملت 2026-07-25) ───────────────
+def test_message_without_scrape_points_to_the_nightly_round():
+    """السلوك الافتراضي: أُضيف ولم يُكشط — الرسالة يجب أن تقول ذلك صراحةً."""
+    msg = added_message("عطور الفخامة", 1, None)
+    assert "٣:٣٠" in msg and "لم تُكشط" in msg
+
+
+def test_message_with_scrape_reports_the_real_count():
+    msg = added_message("بيت العود", 2, 1234)
+    assert "1,234" in msg and "كُشط" in msg
+
+
+def test_zero_saved_is_not_reported_as_success():
+    """حارس ضدّ «النجاح الكاذب»: كشطٌ حفظ صفر منتج ليس نجاحاً يُعلَن."""
+    msg = added_message("متجر فارغ", 9, 0)
+    assert "لم يُحفظ أي منتج" in msg
+    assert "منتجاً محفوظاً" not in msg
+
+
+def test_scrape_failure_does_not_undo_the_add():
+    """فشل الكشط يُعاد كتحذير — المتجر بقي مُضافاً وستلتقطه الجولة الليلية."""
+    class _ScrapeFails:
+        def scrape_and_save(self, comp):
+            raise RuntimeError("انقطاع شبكة")
+
+    saved, err = _scrape_after_add(_ScrapeFails(), object())
+    assert saved is None and "انقطاع شبكة" in err
+
+
+def test_scrape_after_add_returns_saved_count():
+    class _ScrapeOk:
+        def scrape_and_save(self, comp):
+            return 77
+
+    saved, err = _scrape_after_add(_ScrapeOk(), object())
+    assert saved == 77 and err == ""
