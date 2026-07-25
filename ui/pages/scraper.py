@@ -9,6 +9,15 @@ from services.scraper_service import Competitor, ScraperService
 from ui.state_manager import AppState
 
 
+# الإضافة تُسجّل المتجر في القائمة فقط ولا تكشطه (`add_competitor` يكتب في ملف
+# المتاجر ثم يعود). بلا هذا السطر يظنّ المالك أن البيانات وصلت فينتظر ما لا يأتي.
+# الجولة الليلية مهمة MahwousNightlyScrape 03:30 (متحقَّق: Ready · آخر تشغيل بنتيجة 0).
+_ADDED_NOT_SCRAPED = (
+    "لم تُكشط منتجاته بعد — سيُكشط تلقائياً في الجولة الليلية (٣:٣٠ ص)، "
+    "أو اكشطه الآن من صفّه في القائمة أدناه."
+)
+
+
 def _fmt_date(value: str) -> str:
     """تنسيق تاريخ مختصر (YYYY-MM-DD HH:MM) أو «—»."""
     return (value or "")[:16] or "—"
@@ -27,6 +36,7 @@ def _render_add(scraper: ScraperService) -> None:
             try:
                 comp = scraper.add_competitor(name, url)
                 st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
+                st.caption(_ADDED_NOT_SCRAPED)
             except Exception as exc:
                 st.error(str(exc))
 
@@ -204,6 +214,7 @@ def _render_discovered(st: object, scraper: ScraperService,
                         f"https://mahally.com/stores/{d['store_id']}/",
                     )
                     st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
+                    st.caption(_ADDED_NOT_SCRAPED)
                 except Exception as exc:
                     st.error(str(exc))
 
