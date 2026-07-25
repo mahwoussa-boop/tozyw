@@ -41,12 +41,18 @@ from ui.pages import (
     smart_automation,
     trash_bin,
 )
+from services.warmup import start_background_warmup
 from ui.reconcile import reconcile_state
 from ui.state_manager import AppState, StateStore, StreamlitStore
 
 st.set_page_config(
     page_title="مهووس — التسعير الذكي v2", page_icon="🧪", layout="wide",
 )
+
+# تسخين مسبق لمُطابِق الملكية في خيط خلفي (محروس بمرّة واحدة لكل عملية).
+# بلا هذا يدفع المالكُ 5,941م.ث مقيسة عند أول فتح لـ«جديد عند المنافسين» بعد
+# كل إعادة تشغيل للخادم. لا يمسّ منطقاً ولا يكتب شيئاً — تفاصيله في الوحدة.
+start_background_warmup()
 
 # بوابة كود الدخول أُزيلت بقرار المالك (2026-07-09) — التطبيق محلي/شبكة منزلية.
 

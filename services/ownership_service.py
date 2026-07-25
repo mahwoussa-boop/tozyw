@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, Iterable, Mapping
 
 from services.matching_service import MatchingService, Ownership, miss_bare
@@ -180,3 +181,41 @@ def build_ownership_matcher() -> tuple[MatchingService, dict[str, str]]:
     """يبني ``MatchingService`` من كتالوجنا + خريطة اسم→معرّف. رفيع."""
     names, name_to_id = load_our_catalog_index()
     return MatchingService(names), name_to_id
+
+
+# ── مذكّرة على مستوى العملية (لأجل التسخين المسبق) ────────────────────────────
+# لماذا هنا ولا تكفي ``st.cache_resource`` في الصفحة: كاش Streamlit لا يُملأ إلا
+# من داخل تشغيلة سكربت (جلسة متصفّح)، فأول فتح بعد إعادة تشغيل الخادم يدفع
+# **5,941م.ث** مقيسة (2026-07-25) لبناء المُطابِق. المذكّرة هنا يملؤها خيط
+# التسخين في ``services/warmup.py`` عند الإقلاع، فتجده الصفحة جاهزاً.
+# المفتاح هو بصمة الكتالوج نفسها التي تستعملها الصفحة ⇒ كتالوج تغيّر = بناء جديد.
+_MATCHER_MEMO: dict[str, tuple[MatchingService, dict[str, str]]] = {}
+_MATCHER_MEMO_MAX = 2          # كما ``max_entries=2`` في الصفحة — لا تراكم
+_MATCHER_LOCK = threading.Lock()
+
+
+def build_ownership_matcher_cached(
+    signature: str,
+) -> tuple[MatchingService, dict[str, str]]:
+    """يعيد المُطابِق من المذكّرة إن طابقت البصمة، وإلا يبنيه **مرّة واحدة**.
+
+    **لماذا القفل يُمسَك أثناء البناء لا بعده:** المتسابقان الحقيقيان هما خيط
+    التسخين وأول جلسة متصفّح تفتح الصفحة قبل اكتماله. لو بنى كلٌّ نسخته ثم
+    تصالحا على واحدة، لدفع الجهاز ضعف الحساب وضعف الذاكرة لحظياً — وهو جهاز
+    بـ7.8غ.ب يشغّل متجراً حيّاً. الانتظار هنا ليس خسارة: المنتظِر كان سيبني
+    نفس الشيء بنفسه على أي حال، فهو ينتظر عملاً لا بدّ منه.
+
+    فحص مزدوج (قبل القفل وبعده) حتى لا تدفع الإصاباتُ الشائعة ثمنَ التزاحم.
+    """
+    hit = _MATCHER_MEMO.get(signature)
+    if hit is not None:
+        return hit
+    with _MATCHER_LOCK:
+        hit = _MATCHER_MEMO.get(signature)
+        if hit is not None:             # سبقنا خيطٌ آخر أثناء انتظارنا
+            return hit
+        built = build_ownership_matcher()
+        while len(_MATCHER_MEMO) >= _MATCHER_MEMO_MAX:
+            _MATCHER_MEMO.pop(next(iter(_MATCHER_MEMO)))
+        _MATCHER_MEMO[signature] = built
+    return built

@@ -19,7 +19,7 @@ from services.ownership_service import (
     KEY_OUR_MATCH,
     KEY_OUR_PRODUCT_ID,
     KEY_OWNERSHIP,
-    build_ownership_matcher,
+    build_ownership_matcher_cached,
     prepare_competitor_feed,
 )
 from services.scraper_service import ScraperService
@@ -321,7 +321,10 @@ def _matcher(st: Any):
         @st.cache_resource(ttl=21600, max_entries=2,
                            show_spinner="تحضير مطابقة الكتالوج…")
         def _build(_sig: str):
-            return build_ownership_matcher()
+            # عبر المذكّرة على مستوى العملية لا البناء المباشر: خيط التسخين
+            # (services/warmup.py) يكون قد ملأها عند الإقلاع، فأول فتح بعد
+            # إعادة تشغيل الخادم لا يدفع الـ5,941م.ث المقيسة.
+            return build_ownership_matcher_cached(_sig)
 
         _matcher_cache = _build
     return _matcher_cache(_cached_signature())
