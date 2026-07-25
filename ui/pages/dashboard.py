@@ -566,6 +566,7 @@ def _render_analysis_outcome(state: AppState, prog: dict) -> None:
     # التوازن (engine.py:2903 و2929 و2987). لذلك لا تحذير عليها: عددها مشمول
     # في «⚪ مستبعد» أصلاً، وإظهارها كخسارة إنذار كاذب. تُمرَّر في الملخّص
     # للتشخيص فقط.
+    _render_phase_timings(st, prog)
     if st.button("📥 عرض نتائج التحليل الجديد", type="primary",
                  use_container_width=True, key="bg_load_results"):
         state.sections = {}
@@ -577,6 +578,48 @@ def _render_analysis_outcome(state: AppState, prog: dict) -> None:
             st.rerun()
         else:
             st.warning("تعذّر تحميل اللقطة الجديدة — أعد فتح التطبيق لعرضها.")
+
+
+def phase_timing_rows(prog: dict) -> list[tuple[str, float, float]]:
+    """(اسم الطور بالعربية، ثوانيه، نسبته من المجموع) تنازلياً. خالصة.
+
+    مفصولة عن العرض كي تُختبَر بلا Streamlit — والنسبة تُحسب من **مجموع
+    الأطوار** لا من ``duration_sec``: لو اختلفا (طور لم يُختم لانقطاع) لظهرت
+    نسبٌ لا تجمع 100% فتوحي بزمن ضائع لا وجود له.
+    """
+    from services.analysis_runner import PHASE_LABELS
+
+    timings = prog.get("phase_timings") or {}
+    if not isinstance(timings, dict) or not timings:
+        return []
+    clean = {k: float(v) for k, v in timings.items()
+             if isinstance(v, (int, float)) and float(v) >= 0}
+    total = sum(clean.values())
+    if total <= 0:
+        return []
+    labels = {**PHASE_LABELS, "boot": "تهيئة (استيراد + حاوية)"}
+    return sorted(
+        ((labels.get(k, k), v, 100.0 * v / total) for k, v in clean.items()),
+        key=lambda r: r[1], reverse=True,
+    )
+
+
+def _render_phase_timings(st, prog: dict) -> None:
+    """يعرض توزيع زمن التحليل على أطواره — مطوياً كي لا يزاحم اللافتة.
+
+    لماذا يُعرض أصلاً: قياسٌ يُكتب ولا يُقرأ يصير حقلاً ميتاً (سابقة
+    ``audit_stats``). وهذا الجدول هو ما يحسم أين يذهب زمن تحليلك فعلاً —
+    بدلاً من الاستقراء من عيّنات.
+    """
+    rows = phase_timing_rows(prog)
+    if not rows:
+        return
+    with st.expander("⏱️ أين ذهب زمن التحليل؟", expanded=False):
+        for label, sec, pct in rows:
+            mins = sec / 60.0
+            shown = f"{mins:,.1f} دقيقة" if sec >= 60 else f"{sec:,.1f} ثانية"
+            st.write(f"**{label}** — {shown} ({pct:.0f}%)")
+            st.progress(min(1.0, pct / 100.0))
 
 
 def _render_summary(state: AppState) -> None:

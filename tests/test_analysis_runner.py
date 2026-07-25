@@ -117,6 +117,51 @@ def test_job_saves_snapshot_and_preserves_owner_decisions(tmp_paths, monkeypatch
     assert fresh.sections["approved"]["المنتج"].tolist() == ["أ"]  # النتائج الجديدة حلّت
 
 
+def test_phase_timings_recorded_for_every_phase(tmp_paths, monkeypatch):
+    """ساعة الأطوار: الجولة تقيس نفسها فلا نحتاج جولة 110 دقيقة لنعرف أين الزمن.
+
+    قبل هذا كان المسجَّل زمناً كلياً واحداً، وكل تشخيص للبطء استقراءً من عيّنة.
+    """
+    _fake_pipeline(monkeypatch)
+    upload = tmp_paths / "up.xlsx"
+    upload.write_bytes(b"fake")
+    final = ar.run_sync_from_path(str(upload), "c.xlsx")
+
+    timings = final.get("phase_timings")
+    assert isinstance(timings, dict) and timings, "لا أزمنة أطوار مسجَّلة"
+    # كل طور فعليّ + «boot» (الاستيراد وبناء الحاوية قبل أول طور)
+    for phase in ("boot", "loading_catalog", "missing", "matching",
+                  "salvage", "post", "saving"):
+        assert phase in timings, f"الطور «{phase}» بلا زمن مسجَّل"
+        assert timings[phase] >= 0
+
+    # المجموع لا يتجاوز الزمن الكلي (لا ازدواج احتساب)
+    assert sum(timings.values()) <= float(final["duration_sec"]) + 1.0
+
+
+def test_phase_timings_visible_during_run_not_only_at_end(tmp_paths, monkeypatch):
+    """تُكتب عند كل انتقال — فلو تعطّلت جولة في منتصفها بقي ما قِيس منها."""
+    seen: list = []
+    _fake_pipeline(monkeypatch)
+    real_pricing = None
+
+    import bootstrap as bs
+    real_pricing = bs.run_pricing_analysis
+
+    def _spy(c, df, missing_df=None):
+        # عند هذه النقطة انتهى طورا loading_catalog وmissing وسُجّلا
+        seen.append(dict((ar.read_progress() or {}).get("phase_timings") or {}))
+        return real_pricing(c, df, missing_df=missing_df)
+
+    monkeypatch.setattr(bs, "run_pricing_analysis", _spy)
+    upload = tmp_paths / "up.xlsx"
+    upload.write_bytes(b"fake")
+    ar.run_sync_from_path(str(upload), "c.xlsx")
+
+    assert seen and "loading_catalog" in seen[0], "الأزمنة لا تُكتب إلا في النهاية"
+    assert "saving" not in seen[0], "طور لم يبدأ بعد لا يُسجَّل له زمن"
+
+
 def test_job_error_recorded_and_unlocks(tmp_paths, monkeypatch):
     _fake_pipeline(monkeypatch, fail_at="matching")
     upload = tmp_paths / "up.xlsx"

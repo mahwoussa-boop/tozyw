@@ -208,6 +208,23 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
 
     beat_thread = threading.Thread(target=_beat, name="analysis-heartbeat", daemon=True)
     beat_thread.start()
+
+    # ── ساعة الأطوار: تختم الطور المنقضي عند كل انتقال ────────────────────
+    # لماذا: زمن التحليل الكلي مسجَّل منذ زمن (110.7 دقيقة)، لكن **توزيعه على
+    # الأطوار لم يكن مسجَّلاً قط** — فكل تشخيص للبطء كان استقراءً من عيّنات
+    # (قياس 2026-07-25: بناء الفهرس ~27% والمطابقة 2.6%، كلاهما استقراء لا
+    # قياس جولة). هذه الساعة تجعل الجولة الطبيعية القادمة تقيس نفسها، فلا
+    # نحتاج جولة إضافية بـ110 دقيقة على جهاز مضغوط الذاكرة لنعرف أين الزمن.
+    # لا تغيّر ترتيب طور ولا منطقه — تسجيل زمن فقط.
+    _timings: dict[str, float] = {}
+    _cur = ["boot", time.time()]        # ما قبل أول طور = تهيئة (استيراد + حاوية)
+
+    def _phase(name: str, **extra: Any) -> None:
+        now = time.time()
+        _timings[_cur[0]] = round(now - _cur[1], 1)
+        _cur[0], _cur[1] = name, now
+        _write_progress({"phase": name, "phase_timings": dict(_timings), **extra})
+
     try:
         from bootstrap import (
             build_container,
@@ -223,17 +240,17 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
 
         container = build_container()
 
-        _write_progress({"phase": "loading_catalog"})
+        _phase("loading_catalog")
         with open(upload_path, "rb") as fh:
             data = fh.read()
         our_df = load_catalog_bytes(data, filename)
         save_store_brands(our_df)          # مرجع فحص الماركات = ماركاتنا الحقيقية
         populate_our_catalog(our_df)       # مرجع مطابق الملكية «لديك/ليس لديك»
 
-        _write_progress({"phase": "missing", "catalog_rows": int(len(our_df))})
+        _phase("missing", catalog_rows=int(len(our_df)))
         missing_df, mstats = run_missing_analysis(container, our_df)
 
-        _write_progress({"phase": "matching", "missing_rows": int(len(missing_df))})
+        _phase("matching", missing_rows=int(len(missing_df)))
         sections, result, missing_clean, astats = run_pricing_analysis(
             container, our_df, missing_df=missing_df,
         )
@@ -242,7 +259,7 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
         # وهذا المشغّل هو المسار الفعلي لكل تحليل طويل، فكانت كل نتائجه تُحفَظ
         # بلا إنقاذ: مستبعدات لها نظير قوي تبقى مكانها. قياس 2026-07-25 على
         # نتائج آخر تحليل: 233 منتجاً بقيت مستبعدة بسبب هذه الفجوة وحدها.
-        _write_progress({"phase": "salvage"})
+        _phase("salvage")
         try:
             from services.deterministic_salvage import apply_deterministic_salvage
 
@@ -252,7 +269,7 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
         except Exception as _exc:  # noqa: BLE001 — محروس: فشله لا يكسر التحليل
             astats["salvage_error"] = str(_exc)[:200]
 
-        _write_progress({"phase": "post"})
+        _phase("post")
         try:
             result.duration_sec = round(time.time() - t_start, 1)
         except Exception:
@@ -269,7 +286,7 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
         reconcile_state(state)
         run_v4_post_analysis(container, sections, result)
 
-        _write_progress({"phase": "saving"})
+        _phase("saving")
         snapshot_saved = bool(state.persist_results())
 
         rec = getattr(result, "reconciliation", None)
@@ -296,6 +313,8 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             "snapshot_saved": snapshot_saved,
         }
         total_dur = round(time.time() - t_start, 1)
+        # ختم الطور الأخير («saving») — بلا هذا يبقى بلا زمن مسجَّل.
+        _timings[_cur[0]] = round(time.time() - _cur[1], 1)
         final_fields: dict[str, Any] = {
             "running": False,
             "done": True,
@@ -304,6 +323,7 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             "duration_sec": total_dur,
             "finished_at": time.time(),
             "summary": summary,
+            "phase_timings": dict(_timings),
         }
         # تقدير التشغيل القادم يُبنى من تشغيل *بارد* فقط — تشغيل مخدوم بالكاش
         # لا يمثّل زمن مطابقة حقيقي (هذا الفرق تحديداً كان سبب ETA خاطئ سابقاً).
