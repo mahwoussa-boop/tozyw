@@ -80,7 +80,11 @@ MISSING_MIN_PRICE: Final[float] = 20.0
 MISSING_MAX_PRICE: Final[float] = 15000.0
 MISSING_MIN_NAME_LEN: Final[int] = 8
 MISSING_MIN_SIZE_ML: Final[float] = 10.0
-MISSING_CACHE_VERSION: Final[str] = "F4v2"   # توقيع الكاش: F4v2|catalog_len|db_size
+# توقيع الكاش: <النسخة>|catalog_len|db_size|cap
+# رُفعت F4v2⇒F5v1 (2026-07-26): تغيّر منطق الإنتاج — التصفية صارت **قبل** الدمج
+# (كانت «عيّنة 1مل» تفوز بالدمج ثم تُسقَط فتمحو عائلة المنتج كلها). بلا رفع
+# النسخة كان الكاش القديم يُعاد صامتاً ويُبطل الإصلاح دون أن يظهر شيء.
+MISSING_CACHE_VERSION: Final[str] = "F5v1"
 PRICING_CACHE_VERSION: Final[str] = "P1v2"   # توقيع كاش التسعير: P1v2|catalog_len|db_size|use_ai — v2: جسر مفاتيح الماركة + مواءمة حارس الفلانكرز (إبطال نتائج v1 المستبعدة خطأً)
 
 # ════════════════════════════════════════════════════════════════════

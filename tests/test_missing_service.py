@@ -38,8 +38,20 @@ def test_item_type() -> None:
     assert item_type("عطر ريتيل 100 مل", FAKE) == "retail"
 
 
-def test_signature_format() -> None:
-    assert missing_signature(10000, 524288) == "F4v2|10000|524288"
+def test_signature_format(monkeypatch) -> None:
+    """التوقيع يضمّ نسخة المنطق **والحارس** — أي تغيير فيهما يُبطل الكاش.
+
+    بلا ذلك (قبل 2026-07-26) كان تغيير منطق الإنتاج أو ``MISSING_MAX_UNIQUE``
+    يمرّ صامتاً: الكاش القديم يُعاد ويُبطل الإصلاح دون أثر مرئي.
+    """
+    monkeypatch.setenv("MISSING_MAX_UNIQUE", "400000")
+    assert missing_signature(10000, 524288) == "F5v1|10000|524288|400000"
+    # تغيير الحارس وحده يغيّر التوقيع ⇒ يُعاد الحساب
+    monkeypatch.setenv("MISSING_MAX_UNIQUE", "250000")
+    assert missing_signature(10000, 524288) == "F5v1|10000|524288|250000"
+    # غيابه يعود للافتراضي المعلن (لا توقيع فارغ)
+    monkeypatch.delenv("MISSING_MAX_UNIQUE", raising=False)
+    assert missing_signature(10000, 524288).endswith("|250000")
 
 
 def test_pipeline_owned_dropped_missing_kept() -> None:

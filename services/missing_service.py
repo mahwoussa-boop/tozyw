@@ -112,8 +112,16 @@ def item_type(name: str, kernel: ClassifyKernel) -> str:
 
 
 def missing_signature(catalog_len: int, db_size: "int | str") -> str:
-    """توقيع الكاش ``F4v2|catalog_len|db_size``. #PRESERVED_LOGIC app.py:770."""
-    return f"{MISSING_CACHE_VERSION}|{catalog_len}|{db_size}"
+    """توقيع الكاش ``<نسخة>|catalog_len|db_size|cap``. #PRESERVED_LOGIC app.py:770.
+
+    ``cap`` = ``MISSING_MAX_UNIQUE`` أُضيف 2026-07-26: الحارس يحدّد **كم منتجاً
+    يدخل الحساب أصلاً**، فتغييره يغيّر الناتج جذرياً (250,000⇒400,000 رفع
+    المفقودات 36,393⇒61,977 وأعاد الشريحة فوق 402 ر.س كلها). وبدونه في التوقيع
+    كان الكاش القديم يُعاد صامتاً فيُبطل التغيير بلا أثر مرئي — نفس الفخّ الذي
+    استدعى رفع نسخة الكاش يدوياً هذه المرّة.
+    """
+    cap = str(os.environ.get("MISSING_MAX_UNIQUE", "250000")).strip() or "250000"
+    return f"{MISSING_CACHE_VERSION}|{catalog_len}|{db_size}|{cap}"
 
 
 def load_cache(path: str, signature: str) -> Optional[pd.DataFrame]:
