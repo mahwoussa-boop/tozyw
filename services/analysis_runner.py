@@ -62,6 +62,7 @@ PHASE_LABELS = {
     "loading_catalog": "تحميل الكتالوج وفحص الجودة",
     "missing": "كشف المفقودات",
     "matching": "مطابقة المنافسين والتحليل السعري (الأطول)",
+    "salvage": "إنقاذ المستبعدات القابلة للمطابقة",
     "post": "ذكاء ما بعد التحليل (شذوذ/تنبيهات/جودة)",
     "saving": "حفظ النتائج على القرص",
     "done": "اكتمل",
@@ -237,6 +238,20 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             container, our_df, missing_df=missing_df,
         )
 
+        # ── 🔎 إنقاذ حتمي: كان يجري في المسار المتزامن (app.py) وحده ──
+        # وهذا المشغّل هو المسار الفعلي لكل تحليل طويل، فكانت كل نتائجه تُحفَظ
+        # بلا إنقاذ: مستبعدات لها نظير قوي تبقى مكانها. قياس 2026-07-25 على
+        # نتائج آخر تحليل: 233 منتجاً بقيت مستبعدة بسبب هذه الفجوة وحدها.
+        _write_progress({"phase": "salvage"})
+        try:
+            from services.deterministic_salvage import apply_deterministic_salvage
+
+            n_salvaged = apply_deterministic_salvage(sections, result=result)
+            if n_salvaged:
+                astats["deterministic_salvaged"] = n_salvaged
+        except Exception as _exc:  # noqa: BLE001 — محروس: فشله لا يكسر التحليل
+            astats["salvage_error"] = str(_exc)[:200]
+
         _write_progress({"phase": "post"})
         try:
             result.duration_sec = round(time.time() - t_start, 1)
@@ -269,6 +284,8 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             "duplicates": int(getattr(rec, "duplicate_count", 0) or 0) if rec is not None else None,
             "balanced": bool(getattr(rec, "is_balanced", False)) if rec is not None else None,
             "catalog_recovered": int(astats.get("catalog_recovered", 0) or 0),
+            "deterministic_salvaged": int(astats.get("deterministic_salvaged", 0) or 0),
+            "salvage_error": astats.get("salvage_error"),
             "cached_pricing": bool(astats.get("cached", False)),
             "snapshot_saved": snapshot_saved,
         }
