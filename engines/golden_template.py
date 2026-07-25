@@ -38,7 +38,7 @@ def _extract_brand(product_name: str, brand_col: Any) -> str:
     if "كارتييه" in name: return "كارتييه"
     if "فالنتينو" in name: return "فالنتينو"
     if "لطافة" in name: return "لطافة"
-    return "ماركة فاخرة"
+    return ""  # ماركة مجهولة ⇒ يُسقَط سطرها بدل تلفيق «ماركة فاخرة»
 
 
 def _extract_gender(product_name: str) -> str:
@@ -67,16 +67,29 @@ def _extract_concentration(product_name: str) -> str:
         return "أو دو كولون (EDC)"
     if "انتنس" in name or "intense" in name:
         return "أو دو بارفيوم انتنس (EDP Intense)"
-    return "أو دو بارفيوم (EDP)"
+    return ""  # تركيز مجهول ⇒ يُسقَط سطره بدل تلفيق EDP
+
+
+# وحدات غير سائلة ترد في أسماء منتجاتنا (بودرة جسم، كريم، بخور، عود).
+# كتابة «100 مل» فوقها خطأ مضاعف: الحجم معلوم، والمنتج ليس سائلاً أصلاً.
+_SIZE_UNITS = (
+    (r"(\d+(?:\.\d+)?)\s*(?:جم|جرام|غرام)\b", "جم"),
+    (r"(\d+(?:\.\d+)?)\s*(?:g|gm|gr)\b", "جم"),
+    (r"(\d+(?:\.\d+)?)\s*(?:oz|أونصة)\b", "أونصة"),
+)
 
 
 def _extract_size(product_name: str) -> str:
+    """الحجم من اسم المنتج. المجهول يبقى "" فيُسقَط سطره بدل تلفيق «100 مل»."""
     name = product_name or ""
     m = re.search(r"(\d+)\s*مل", name)
     if m: return m.group(1) + " مل"
     m = re.search(r"(\d+)\s*ml", name, re.IGNORECASE)
     if m: return m.group(1) + " مل"
-    return "100 مل"
+    for pattern, unit in _SIZE_UNITS:
+        m = re.search(pattern, name, re.IGNORECASE)
+        if m: return f"{m.group(1)} {unit}"
+    return ""
 
 
 def _get_occasion(family: str, gender: str) -> str:
@@ -226,10 +239,12 @@ def _build_expert_tip(family: str, top: List[str], base: List[str]) -> str:
 
 def _build_why_choose(brand: str, concentration: str, top: List[str], heart: List[str],
                       base: List[str], family: str) -> List[str]:
-    points = [
-        f"من دار {brand} — ضمان الجودة والتميز في كل قطرة.",
-        f"تركيز {concentration} يمنحك أداءً متوازناً وثباتاً ممتازاً على البشرة.",
-    ]
+    # نقطتا الماركة والتركيز تُدرَجان فقط عند معرفتهما — لا ادّعاء عن مجهول.
+    points = []
+    if brand:
+        points.append(f"من دار {brand} — ضمان الجودة والتميز في كل قطرة.")
+    if concentration:
+        points.append(f"تركيز {concentration} يمنحك أداءً متوازناً وثباتاً ممتازاً على البشرة.")
     all_notes = (top or [])[:2] + (heart or [])[:1] + (base or [])[:1]
     if all_notes:
         note_str = " و".join(all_notes[:3])
@@ -337,7 +352,7 @@ def _golden_care_html(product_name: str, brand: str, category: str, size: str, p
     sub = _care_subtype(f"{product_name} {category}")
     type_label, usage = _CARE_USAGE[sub]
     size_label = f"{size} مل" if str(size).isdigit() else (str(size or "").strip())
-    br = (brand or "").strip() or "ماركة عالمية"
+    br = (brand or "").strip()  # مجهولة ⇒ "" فيُسقَط سطرها بدل تلفيق «ماركة عالمية»
 
     ingredients = _first(product, ("المكونات", "ingredients", "active_ingredients"), "")
     if ingredients:
@@ -348,8 +363,8 @@ def _golden_care_html(product_name: str, brand: str, category: str, size: str, p
 
     details = (
         '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:0 0 4px;">'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الماركة:</strong> {br}</p>'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>النوع:</strong> {type_label}</p>'
+        + (f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الماركة:</strong> {br}</p>' if br else "")
+        + f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>النوع:</strong> {type_label}</p>'
         + (f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الحجم:</strong> {size_label}</p>' if size_label else "")
         + '</div>'
     )
@@ -357,22 +372,25 @@ def _golden_care_html(product_name: str, brand: str, category: str, size: str, p
     _li = 'style="margin:1px 0;color:#333;font-size:14.5px;padding-right:18px;position:relative;"'
     parts = [
         f'<h2 style="margin:0 0 6px;color:#1a1a1a;font-size:20px;font-weight:800;">{short} | توصيل سريع في السعودية</h2>',
-        f'<p style="margin:0 0 6px;font-size:15px;color:#333;line-height:1.6;">{short} من {br} — {type_label} فاخر '
+        f'<p style="margin:0 0 6px;font-size:15px;color:#333;line-height:1.6;">{short}'
+        + (f' من {br}' if br else '')
+        + f' — {type_label} فاخر '
         'بجودة عالمية، مصمَّم ليمنحك عناية فعّالة ونتيجة تدوم، بمعايير متجر مهووس.</p>',
         '<h3 style="font-size:16px;color:#1a1a1a;margin:6px 0 3px;font-weight:700;">تفاصيل المنتج</h3>', details,
         '<h3 style="font-size:16px;color:#b8860b;margin:6px 0 3px;font-weight:700;">المكوّنات الفعّالة</h3>', ing_html,
         '<p style="background:#f5ecd4;padding:6px 12px;font-size:15px;line-height:1.5;color:#4a3a1a;font-style:italic;'
         f'margin:6px 0;border-right:3px solid #ddb562;"><strong>همسة من خبير مهووس:</strong> لأفضل نتيجة مع {short}، '
-        f'استخدمه بانتظام واتبع طريقة الاستخدام؛ المنتج الأصلي من {br} يمنحك فرقاً واضحاً.</p>',
+        + (f'استخدمه بانتظام واتبع طريقة الاستخدام؛ المنتج الأصلي من {br} يمنحك فرقاً واضحاً.</p>'
+           if br else 'استخدمه بانتظام واتبع طريقة الاستخدام لتلمس فرقاً واضحاً.</p>'),
         '<div style="background:#1a1a1a;color:#f5ecd4;padding:6px 12px;margin:6px 0;text-align:center;">'
         '<p style="margin:0;font-size:14px;letter-spacing:0.4px;line-height:1.5;">'
         'ضمان الأصالة 100% — مصادر موثوقة عالمية — تغليف هدية مجاني</p></div>',
         '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:6px 0;">'
         f'<h3 style="font-size:17px;color:#1a1a1a;margin:0 0 3px;font-weight:700;">لماذا تختار {short}؟</h3>'
         '<ul style="margin:0;padding:0 10px;list-style:none;">'
-        f'<li {_li}>{_b}منتج أصلي 100% من {br}</li>'
-        f'<li {_li}>{_b}{type_label} بجودة عالمية وسعر منافس</li>'
-        f'<li {_li}>{_b}شحن سريع وتغليف هدية مجاني من مهووس</li></ul></div>',
+        + (f'<li {_li}>{_b}منتج أصلي 100% من {br}</li>' if br else f'<li {_li}>{_b}منتج أصلي 100%</li>')
+        + f'<li {_li}>{_b}{type_label} بجودة عالمية وسعر منافس</li>'
+        + f'<li {_li}>{_b}شحن سريع وتغليف هدية مجاني من مهووس</li></ul></div>',
         '<h3 style="font-size:16px;color:#1a1a1a;margin:6px 0 3px;font-weight:700;">طريقة الاستخدام</h3>',
         f'<p style="margin:0 0 6px;font-size:14.5px;color:#444;line-height:1.6;">{usage} للاستخدام الخارجي فقط.</p>',
         '<div style="margin:3px 0;"><h3 style="font-size:15px;color:#1a1a1a;border-bottom:1px solid #f5ecd4;'
@@ -386,7 +404,8 @@ def _golden_care_html(product_name: str, brand: str, category: str, size: str, p
         _links_block(brand, category),
         '<p style="text-align:center;font-size:15px;color:#1a1a1a;margin:6px 0 2px;font-weight:600;">'
         'اطلبه قبل نفاد الكمية — شحن سريع لجميع المدن</p>',
-        f'<p style="font-size:12px;color:#999;margin:2px 0;">كلمات البحث: {short} | {br}</p>',
+        f'<p style="font-size:12px;color:#999;margin:2px 0;">كلمات البحث: {short}'
+        + (f' | {br}' if br else '') + '</p>',
     ]
     html = f'<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;color:#333;line-height:1.5;">{"".join(parts)}</div>'
     return _re2.sub(r"\s{2,}", " ", html.replace("\n", " ")).strip()
@@ -460,13 +479,18 @@ def build_golden_description(product: Dict) -> str:
         f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الجنس:</strong> {gender}</p>'
         if gender else ""
     )
+    # الماركة/التركيز/الحجم تتبع قاعدة الجنس نفسها: المجهول يُسقَط سطره ولا يُلفَّق.
+    _row = 'style="margin:3px 0;font-size:15px;color:#1a1a1a;"'
+    _brand_line = f'<p {_row}><strong>الماركة:</strong> {brand}</p>' if brand else ""
+    _conc_line = f'<p {_row}><strong>التركيز:</strong> {conc}</p>' if conc else ""
+    _size_line = f'<p {_row}><strong>الحجم:</strong> {size}</p>' if size else ""
     details_block = (
         '<div style="background:#faf6ec;padding:6px 12px;border-right:3px solid #ddb562;margin:0 0 4px;">'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الماركة:</strong> {brand}</p>'
+        f'{_brand_line}'
         f'{_gender_line}'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>التركيز:</strong> {conc}</p>'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>الحجم:</strong> {size}</p>'
-        f'<p style="margin:3px 0;font-size:15px;color:#1a1a1a;"><strong>المناسبة المثالية:</strong> {occasion}</p>'
+        f'{_conc_line}'
+        f'{_size_line}'
+        f'<p {_row}><strong>المناسبة المثالية:</strong> {occasion}</p>'
         '</div>'
     )
 
@@ -561,7 +585,7 @@ def build_golden_description(product: Dict) -> str:
     kw_parts = [short_name, brand]
     if eng_name:
         kw_parts.append(eng_name)
-    keywords = " | ".join(kw_parts)
+    keywords = " | ".join(p for p in kw_parts if p)  # ماركة فارغة لا تترك فاصلاً يتيماً
     closing = (
         '<p style="text-align:center;font-size:15px;color:#1a1a1a;margin:2px 0 2px;font-weight:600;">'
         'اطلبه قبل نفاد الكمية — شحن سريع لجميع المدن</p>'
