@@ -36,14 +36,28 @@ def kpi_metrics(result: Any) -> list[tuple[str, int]]:
     return [(SECTION_LABELS[section], count) for section, count in counts.items()]
 
 
-def kpi_breakdown(result: Any) -> list[tuple[str, int, float]]:
-    """مؤشرات الأقسام مع نسبتها المئوية من الإجمالي (خالص)."""
+def kpi_breakdown(result: Any) -> list[tuple[str, int, Optional[float]]]:
+    """مؤشرات الأقسام مع نسبتها من **كتالوجنا** (خالص).
+
+    «مفقود» منتجات منافسين لا نملكها — كونٌ آخر لا جزء من الكتالوج. جمعها في
+    المقام كان يُصغّر كل نسبة ‎~3.3×‎: «رفع سعر» يظهر 12.7% وحقيقته 41.4% من
+    الكتالوج (قياس على آخر تحليل: كتالوج 11,518 مقابل مقام 37,647).
+    لذلك تُعرض بعددها بلا نسبة (``None``) بدل نسبة على قاعدة مختلطة.
+    """
     counts = getattr(result, "section_counts", None)
     if not counts:
         return []
-    total = sum(counts.values()) or 1
+    from core.enums import SectionType
+
+    catalog_total = sum(
+        count for section, count in counts.items() if section != SectionType.MISSING
+    ) or 1
     return [
-        (SECTION_LABELS[section], count, count / total * 100)
+        (
+            SECTION_LABELS[section],
+            count,
+            None if section == SectionType.MISSING else count / catalog_total * 100,
+        )
         for section, count in counts.items()
     ]
 
@@ -529,8 +543,29 @@ def _render_analysis_outcome(state: AppState, prog: dict) -> None:
         return  # نتائج هذا التشغيل معروضة في هذه الجلسة أصلاً
     summary = prog.get("summary") or {}
     dur_min = int(float(prog.get("duration_sec") or 0) // 60)
-    balanced_txt = " · حفظ البيانات سليم ✅" if summary.get("balanced") else ""
-    st.success(f"✅ اكتمل تحليل في الخلفية ({dur_min} دقيقة){balanced_txt}")
+    # لافتة الاكتمال كانت تُعلن سلامة الحفظ وتصمت عن خلله، فتتطابق اللافتة
+    # الخضراء في الحالتين. الصمت عن الخلل أسوأ من عدم الفحص: يوحي بالسلامة.
+    salvaged = int(summary.get("deterministic_salvaged", 0) or 0)
+    salvaged_txt = f" · 🔎 {salvaged:,} مُنقَذ للمراجعة" if salvaged else ""
+    balanced = summary.get("balanced")
+    balanced_txt = " · حفظ البيانات سليم ✅" if balanced else ""
+    st.success(f"✅ اكتمل تحليل في الخلفية ({dur_min} دقيقة){balanced_txt}{salvaged_txt}")
+    if balanced is False:
+        st.error(
+            f"❌ خلل في حفظ البيانات: فجوة={summary.get('gap')} · "
+            f"تكرار={summary.get('duplicates')} — راجع الأقسام قبل أي إرسال."
+        )
+    for _key, _msg in (
+        ("salvage_error", "تعذّر إنقاذ المستبعدات"),
+        ("closed_loop_error", "تعذّر التحقّق من عدم تسرّب منتجات المنافسين"),
+    ):
+        if summary.get(_key):
+            st.warning(f"⚠️ {_msg}: {summary[_key]}")
+    # ملاحظة مقصودة: dropped_none/dropped_flush_error/skipped_empty **لا تُسقط**
+    # صفوفاً رغم أسمائها — المحرّك يُلحق كلاً منها صفّاً مستبعداً مرئياً يغلق
+    # التوازن (engine.py:2903 و2929 و2987). لذلك لا تحذير عليها: عددها مشمول
+    # في «⚪ مستبعد» أصلاً، وإظهارها كخسارة إنذار كاذب. تُمرَّر في الملخّص
+    # للتشخيص فقط.
     if st.button("📥 عرض نتائج التحليل الجديد", type="primary",
                  use_container_width=True, key="bg_load_results"):
         state.sections = {}
@@ -661,7 +696,7 @@ def _render_kpis(state: AppState) -> None:
             f'<div style="font-size:1.8rem;font-weight:900;color:#E2E8F0;line-height:1.1">'
             f'{count:,}</div>'
             f'<div style="font-size:.7rem;color:{color};font-weight:700;margin-top:4px">'
-            f'{pct:.1f}%</div>'
+            f'{f"{pct:.1f}% من الكتالوج" if pct is not None else "خارج كتالوجنا"}</div>'
             f'</div>'
         )
     st.markdown(

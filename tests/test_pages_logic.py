@@ -1,10 +1,16 @@
 """tests/test_pages_logic.py — اختبارات منطق الصفحات الخالص (P4) دون Streamlit."""
+import pytest
 import pandas as pd
 
 from core.enums import SectionType
 from core.models import AnalysisResult, ReconciliationReport
 from ui.pages._section_page import section_dataframe
-from ui.pages.dashboard import conservation_status, kpi_metrics, top_urgent_products
+from ui.pages.dashboard import (
+    conservation_status,
+    kpi_breakdown,
+    kpi_metrics,
+    top_urgent_products,
+)
 from ui.pages.missing import split_missing
 from ui.pages.processed import processed_rows
 from ui.state_manager import AppState
@@ -35,6 +41,49 @@ def test_kpi_metrics() -> None:
     metrics = kpi_metrics(result)
     assert ("🔴 سعر أعلى", 5) in metrics and ("🔍 منتجات مفقودة", 3) in metrics
     assert kpi_metrics(None) == []
+
+
+def _real_counts() -> dict:
+    """أعداد آخر تحليل حقيقي (2026-07-19) — كتالوج 11,518 + 26,129 مفقوداً."""
+    return {
+        SectionType.PRICE_RAISE: 4766, SectionType.PRICE_LOWER: 905,
+        SectionType.APPROVED: 1760, SectionType.REVIEW: 976,
+        SectionType.EXCLUDED: 3111, SectionType.MISSING: 26129,
+    }
+
+
+def test_kpi_breakdown_percentages_are_of_our_catalog_not_mixed_base() -> None:
+    """«مفقود» منتجات منافسين لا نملكها؛ جمعها في المقام كان يُصغّر كل نسبة ~3.3×
+    (رفع سعر بدا 12.7% وحقيقته 41.4% من الكتالوج)."""
+    rows = kpi_breakdown(AnalysisResult(section_counts=_real_counts()))
+    pcts = {label: pct for label, _c, pct in rows}
+    assert pcts["🔴 سعر أعلى"] == pytest.approx(41.4, abs=0.1)
+    assert pcts["⚪ مستبعد (لا يوجد تطابق)"] == pytest.approx(27.0, abs=0.1)
+
+
+def test_kpi_breakdown_catalog_percentages_sum_to_100() -> None:
+    """حارس المعنى: نِسَب أقسام الكتالوج توزيعٌ كامل، لا شرائح من كون مختلط."""
+    rows = kpi_breakdown(AnalysisResult(section_counts=_real_counts()))
+    total = sum(pct for _l, _c, pct in rows if pct is not None)
+    assert total == pytest.approx(100.0, abs=0.05)
+
+
+def test_kpi_breakdown_missing_has_no_percentage() -> None:
+    """المفقود يُعرض بعدده بلا نسبة — قاعدته كون آخر فلا نسبة له معنى."""
+    rows = kpi_breakdown(AnalysisResult(section_counts=_real_counts()))
+    missing = [(c, p) for label, c, p in rows if label == "🔍 منتجات مفقودة"]
+    assert missing == [(26129, None)]
+
+
+def test_kpi_breakdown_empty_result_is_safe() -> None:
+    assert kpi_breakdown(None) == []
+    assert kpi_breakdown(AnalysisResult(section_counts={})) == []
+
+
+def test_kpi_breakdown_missing_only_does_not_divide_by_zero() -> None:
+    """كتالوج فارغ ومفقودات فقط: لا انهيار ولا نسبة مختلقة."""
+    rows = kpi_breakdown(AnalysisResult(section_counts={SectionType.MISSING: 7}))
+    assert rows == [("🔍 منتجات مفقودة", 7, None)]
 
 
 def test_top_urgent_products_sorted_by_gap() -> None:

@@ -286,6 +286,12 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
             "catalog_recovered": int(astats.get("catalog_recovered", 0) or 0),
             "deterministic_salvaged": int(astats.get("deterministic_salvaged", 0) or 0),
             "salvage_error": astats.get("salvage_error"),
+            # عدّادات كانت تُحسَب في audit_stats ولا تُقرأ في أي مكان: انهيار كاشف
+            # التسرّب (closed_loop_error) وعدد الصفوف المُسقَطة فعلاً (dropped_none).
+            # تمريرها في الملخّص هو ما يجعلها تصل لوحة التحكم أصلاً.
+            "closed_loop": astats.get("closed_loop"),
+            "closed_loop_error": astats.get("closed_loop_error"),
+            "dropped_none": int(astats.get("dropped_none", 0) or 0),
             "cached_pricing": bool(astats.get("cached", False)),
             "snapshot_saved": snapshot_saved,
         }

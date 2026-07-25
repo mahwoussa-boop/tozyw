@@ -562,8 +562,18 @@ def run_pricing_analysis(
             "excluded": _ledger.excluded_noise,
             "balanced": _ledger.balanced,
         }
+        # تسجيل مستقل عن الواجهة: نتيجة كاشف التسرّب كانت تُخزَّن في audit_stats
+        # ولا يقرأها أحد، فلو اختلّت المحاسبة مرّت بلا أثر في أي مكان.
+        if not _ledger.balanced:
+            logger.warning(
+                "⚠️ الإقفال الكمومي غير متوازن: إدخال=%s · مطابق=%s · مفقود=%s "
+                "· مراجعة=%s · مستبعد=%s",
+                _ledger.total_input, _ledger.confirmed_match, _ledger.confirmed_missing,
+                _ledger.ai_review_pending, _ledger.excluded_noise,
+            )
     except Exception as exc:  # noqa: BLE001 — لا يكسر التحليل، يُبلّغ التسرّب فقط
         audit_stats["closed_loop_error"] = str(exc)[:600]
+        logger.warning("⚠️ تعذّر التحقّق من عدم تسرّب منتجات المنافسين: %s", exc)
 
     return sections, result, missing_clean, audit_stats
 
