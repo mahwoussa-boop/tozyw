@@ -34,6 +34,14 @@ _LEVEL_GREEN = "green"     # مؤكد مفقود
 _LEVEL_REVIEW = "review"   # محتمل (تحت المراجعة)
 _CONF_CHOICES = ("الكل", "مؤكد", "محتمل", "مشكوك")
 
+# نوع الفجوة — يقرأ «سبب_النقل» الذي يكتبه المحرّك (كان مكتوباً ولا يُعرَض).
+_REASON_COL = "سبب_النقل"
+_GAP_ALL = "الكل"
+_GAP_NEW = "🆕 منتج جديد"
+_GAP_SIZE = "📏 نسخة حجم نملكها"
+_GAP_GENDER = "⚧ نسخة جنس نملكها"
+_GAP_CHOICES = (_GAP_ALL, _GAP_NEW, _GAP_SIZE, _GAP_GENDER)
+
 # روابط غير صالحة: لا يُعتدّ بها كرابط «مُعالَج» (str(NaN)=="nan" لرابط مفقود).
 _JUNK_LINKS = frozenset({"", "nan", "none", "null", "na", "0", "-"})
 
@@ -95,6 +103,55 @@ def filter_by_confidence(df: pd.DataFrame, choice: str = "الكل") -> pd.DataF
         return df[level == _LEVEL_REVIEW]
     if choice == "مشكوك":
         return df[~level.isin([_LEVEL_GREEN, _LEVEL_REVIEW])]
+    return df
+
+
+def gap_type(row: Any) -> str:
+    """نوع الفجوة لصفّ مفقود: ``new`` / ``size`` / ``gender``. خالص وآمن.
+
+    يقرأ ``سبب_النقل`` الذي يكتبه المحرّك وقت التحليل — بيانات موجودة أصلاً
+    ولم تكن تُعرَض. تدقيق 2026-07-26: من 25,979 «مؤكد مفقود» هناك **5,129
+    (19.7%) «نسخة حجم غير متوفرة لدينا — مطابقة 100%»** + 1,403 نسخ حجم
+    بمطابقة 83–88% + 705 «نسخة جنس مختلفة». أي أن ~رُبع «المؤكد» ليس منتجاً
+    جديداً بل حجماً/جنساً آخر لما نملكه — ولم يكن هناك ما يفرّق بينهما للمالك.
+    """
+    reason = ""
+    get = getattr(row, "get", None)
+    if callable(get):
+        reason = str(get(_REASON_COL, "") or "")
+    if "نسخة حجم" in reason:
+        return "size"
+    if "نسخة جنس" in reason:
+        return "gender"
+    return "new"
+
+
+def gap_counts(df: pd.DataFrame) -> tuple[int, int, int]:
+    """عدّ (جديد، نسخة حجم، نسخة جنس). خالص وآمن من غياب العمود."""
+    if not isinstance(df, pd.DataFrame) or df.empty or _REASON_COL not in df.columns:
+        n = 0 if not isinstance(df, pd.DataFrame) else len(df)
+        return n, 0, 0
+    reason = df[_REASON_COL].astype(str)
+    size = int(reason.str.contains("نسخة حجم", na=False).sum())
+    gender = int(reason.str.contains("نسخة جنس", na=False).sum())
+    return len(df) - size - gender, size, gender
+
+
+def filter_by_gap(df: pd.DataFrame, choice: str = "الكل") -> pd.DataFrame:
+    """يفلتر بنوع الفجوة. ``الكل`` أو غياب العمود ⇒ لا تغيير. خالص."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    if choice == _GAP_ALL or _REASON_COL not in df.columns:
+        return df
+    reason = df[_REASON_COL].astype(str)
+    is_size = reason.str.contains("نسخة حجم", na=False)
+    is_gender = reason.str.contains("نسخة جنس", na=False)
+    if choice == _GAP_NEW:
+        return df[~(is_size | is_gender)]
+    if choice == _GAP_SIZE:
+        return df[is_size]
+    if choice == _GAP_GENDER:
+        return df[is_gender]
     return df
 
 
@@ -1029,10 +1086,19 @@ def render(
     _render_owned_elsewhere(missing_df, state)
 
     # ── صف الفلاتر المدمج (ثقة + ترتيب + تصدير + أدوات AI) ──
-    fc1, fc_sort, fc2 = st.columns([2, 2, 2])
+    fc1, fc_gap, fc_sort, fc2 = st.columns([2, 2, 2, 2])
     choice = fc1.selectbox(
         "🎯 مستوى الثقة", _CONF_CHOICES, key="missing_conf",
         index=1,  # افتراضي: مؤكد — يمنع ظهور غير المؤكدة
+    )
+    # نوع الفجوة: «مؤكد مفقود» كان يخلط منتجاً جديداً كلياً بنسخة حجم لما نملكه
+    # (تدقيق 2026-07-26: 5,129 نسخة حجم بمطابقة 100% + 705 نسخة جنس داخل المؤكد).
+    # الافتراضي «الكل» عمداً — لا نُخفي عنك شيئاً كان ظاهراً، بل نُتيح الفصل.
+    _n_new, _n_size, _n_gender = gap_counts(missing_df)
+    gap_choice = fc_gap.selectbox(
+        "🧩 نوع الفجوة", _GAP_CHOICES, key="missing_gap", index=0,
+        help=(f"🆕 جديد {_n_new:,} · 📏 نسخة حجم نملكها {_n_size:,} · "
+              f"⚧ نسخة جنس {_n_gender:,} — المصدر عمود «سبب_النقل» من المحرّك."),
     )
     sort_mode = fc_sort.selectbox(
         "🔀 الترتيب", ("الأهم أولاً", "الأحدث رصداً", "🔥 الأكثر طلباً (تقييماً)"),
@@ -1054,7 +1120,7 @@ def render(
             "(40 عمود + صفّ بيانات المنتج). فعّل «مؤكد» لتصدير المؤكَّدة فقط."
         )
         view_df_export = active_missing(
-            filter_by_confidence(missing_df, choice), state,
+            filter_by_gap(filter_by_confidence(missing_df, choice), gap_choice), state,
         )
         render_salla_export(view_df_export, state.our_catalog)
 
@@ -1065,7 +1131,9 @@ def render(
     render_review_ai_panel(missing_df, DATA_DIR, ai_service=ai_service)
 
     # ── فلترة + فرز (الأهم أولاً افتراضياً · الأحدث رصداً · الأكثر طلباً) ──
-    _filtered = active_missing(filter_by_confidence(missing_df, choice), state)
+    _filtered = active_missing(
+        filter_by_gap(filter_by_confidence(missing_df, choice), gap_choice), state,
+    )
     if sort_mode == "الأحدث رصداً":
         view_df = sort_newest(_filtered)
     elif sort_mode.endswith("(تقييماً)"):
