@@ -18,6 +18,48 @@ _ADDED_NOT_SCRAPED = (
 )
 
 
+_DISC_PER_PAGE = 10
+
+
+def filter_discovered(found: list[dict], known_ids: list[int],
+                      min_products: int = 0, query: str = "") -> list[dict]:
+    """تصفية المتاجر المكتشفة ووسم المُضاف منها (خالص — بلا Streamlit).
+
+    ثلاث فجوات في لوحة واحدة: متجر بمنتجَين كان يظهر بنفس بروز متجر بـ5,000
+    (عتبة)، والقائمة كانت تُرسم كاملة بلا حدّ (ترقيم لاحقاً)، وبعد الإضافة لا
+    يتغيّر شكل الصفّ (وسم ``added``).
+
+    البحث يقبل الاسم **أو** المعرّف: أسماء متاجر «محلي» متشابهة، والمعرّف هو
+    ما يميّزها فعلاً.
+    """
+    known = {int(i) for i in known_ids if i}
+    q = (query or "").strip().casefold()
+    rows = []
+    for d in found:
+        if int(d.get("product_count") or 0) < int(min_products or 0):
+            continue
+        sid = int(d.get("store_id") or 0)
+        if q and q not in str(d.get("store_name") or "").casefold() and q not in str(sid):
+            continue
+        rows.append({**d, "added": sid in known})
+    return rows
+
+
+def _try_add_discovered(scraper: ScraperService, d: dict):
+    """يحاول إضافة متجر مكتشف؛ يُرجع ``(المتجر، None)`` أو ``(None، الخطأ)``.
+
+    الاستثناء يُلتقط هنا لا عند المتصل: في الإضافة الجماعية فشلُ متجر واحد
+    (موجود مسبقاً مثلاً) لا يجوز أن يُسقط بقيّة المحدَّدين.
+    """
+    try:
+        return scraper.add_competitor(
+            d.get("store_name") or f"متجر {d['store_id']}",
+            f"https://mahally.com/stores/{d['store_id']}/",
+        ), None
+    except Exception as exc:                      # noqa: BLE001 — يُبلَّغ للمالك
+        return None, str(exc)
+
+
 def _fmt_date(value: str) -> str:
     """تنسيق تاريخ مختصر (YYYY-MM-DD HH:MM) أو «—»."""
     return (value or "")[:16] or "—"
@@ -174,12 +216,14 @@ def _render_discovered(st: object, scraper: ScraperService,
     """قسم «متاجر عطور جديدة مكتشفة» — متاجر في السوق لم نكشطها بعد.
 
     يقرأ الكاش المخزّن (discovered_stores)، ويتيح إعادة الاكتشاف بزرّ (شبكة)،
-    وإضافة أيّ متجر بنقرة عبر معرّفه. آمن: أي غياب/فشل ⇒ لا يظهر شيء يكسر.
+    وإضافة متجر بنقرة أو **جماعياً** بعد تصفية (عتبة منتجات + بحث) وترقيم.
+    المُضاف يُوسَم «مُضاف ✓» بلا زرّ. آمن: أي غياب/فشل ⇒ لا يظهر شيء يكسر.
     """
     from services.store_discovery_service import (
         discovered_stores_list,
         refresh_discovered_stores,
     )
+    from ui.components.pagination import paginate, render_pagination
 
     with st.expander("🔎 متاجر عطور جديدة في السوق (لم نكشطها بعد)", expanded=False):
         st.caption(
@@ -197,26 +241,58 @@ def _render_discovered(st: object, scraper: ScraperService,
             st.info("لا متاجر مكتشفة بعد — اضغط «اكتشف» لفحص السوق.")
             return
 
-        for d in found:
-            c1, c2 = st.columns([5, 1])
+        known_ids = [int(getattr(c, "mahally_store_id", 0) or 0) for c in competitors]
+        f1, f2 = st.columns([1, 2])
+        min_products = f1.number_input("حدّ أدنى للمنتجات", min_value=0, value=0,
+                                       step=10, key="sc_disc_min")
+        query = f2.text_input("بحث بالاسم أو المعرّف", key="sc_disc_q")
+        rows = filter_discovered(found, known_ids, int(min_products), query)
+        if not rows:
+            st.info(f"لا متجر يطابق الفلتر (من {len(found)}) — خفّف الحدّ الأدنى أو امسح البحث.")
+            return
+
+        view = paginate(rows, int(st.session_state.get("sc_disc_page", 1)), _DISC_PER_PAGE)
+        st.caption(view.caption + (f" · مفلتر من {len(found)}" if len(rows) != len(found) else ""))
+        selected = []
+        for d in view.items:
+            c0, c1, c2 = st.columns([0.4, 4.6, 1])
             rating = (f" · ★{d['rating_avg']:.1f} ({d['rating_count']:,})"
                       if d["rating_count"] > 0 else "")
+            if not d["added"] and c0.checkbox(
+                    f"تحديد {d['store_id']}", key=f"sc_disc_sel_{d['store_id']}",
+                    label_visibility="collapsed"):
+                selected.append(d)
             c1.markdown(
                 f"**{d['store_name'] or 'متجر #' + str(d['store_id'])}** — "
                 f"{d['product_count']:,} منتج عطري{rating}  \n"
                 f"<span style='color:#94A3B8;font-size:.78rem'>معرّف: {d['store_id']}</span>",
                 unsafe_allow_html=True,
             )
-            if c2.button("➕ أضِفه", key=f"sc_disc_add_{d['store_id']}"):
-                try:
-                    comp = scraper.add_competitor(
-                        d["store_name"] or f"متجر {d['store_id']}",
-                        f"https://mahally.com/stores/{d['store_id']}/",
-                    )
+            if d["added"]:
+                c2.caption("مُضاف ✓")
+            elif c2.button("➕ أضِفه", key=f"sc_disc_add_{d['store_id']}"):
+                comp, err = _try_add_discovered(scraper, d)
+                if err:
+                    st.error(err)
+                else:
                     st.success(f"أُضيف «{comp.name}» (#{comp.mahally_store_id})")
                     st.caption(_ADDED_NOT_SCRAPED)
-                except Exception as exc:
-                    st.error(str(exc))
+        render_pagination(view, "sc_disc")
+
+        if selected and st.button(f"➕ أضِف المحدَّد ({len(selected)})",
+                                  key="sc_disc_bulk", type="primary"):
+            done, failed = 0, []
+            for d in selected:
+                _comp, err = _try_add_discovered(scraper, d)
+                if err:
+                    failed.append(f"#{d['store_id']}: {err}")
+                else:
+                    done += 1
+            if done:
+                st.success(f"أُضيفت {done} متاجر")
+                st.caption(_ADDED_NOT_SCRAPED)
+            for msg in failed:
+                st.warning(msg)
 
 
 def render(state: AppState, scraper: ScraperService) -> None:
