@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 import pandas as pd
@@ -231,22 +232,99 @@ def _render_new_actions(st: Any, state: AppState, rowd: dict, wkey: str) -> None
 _matcher_cache: Any = None  # كاش كسول (هويّة ثابتة عبر التشغيلات — نمط _get_stockout_cache في dashboard.py)
 
 
+def catalog_signature() -> str:
+    """بصمة رخيصة للكتالوج تُبطل كاش المُطابِق عند تغيّره **فعلاً** (خالص).
+
+    قياس 2026-07-25: البصمة ~9م.ث مقابل بناء المُطابِق **1,151م.ث دافئاً و5,275
+    بارداً** ⇒ 130×. لماذا بديلاً عن ``ttl`` الأعمى: TTL يُسقط الكاش كل 30 دقيقة
+    وإن لم يتغيّر شيء (فيدفع المالك الكلفة كل نصف ساعة سكون)، **ويتأخّر مع ذلك
+    حتى 30 دقيقة** عن كتالوج تغيّر بعد تحليل. البصمة تُصلح الاتجاهين معاً.
+
+    ما تكتشفه: إضافة/حذف صفوف (``COUNT``/``MAX(rowid)``) · تغيّر الأسماء
+    (مجموع أطوال ``norm_name`` و``product_name``) · مزامنة كتالوج (``last_seen``،
+    دقّته يوم) · **وأي تحليل** عبر ``run_id`` — وهو الإشارة الوحيدة التي تعبر
+    العمليات، لأن المشغّل الخلفي عملية منفصلة لا تستطيع إبطال كاش الخادم.
+
+    الفشل يُرجع ثابتاً (``?``) لا قيمة متغيّرة: إسقاط الكاش عند تعذّر القراءة
+    يحوّل عطباً في البصمة إلى بطء دائم. الـ``ttl`` الباقي شبكة أمان أخيرة.
+    """
+    import sqlite3
+
+    from services.analysis_runner import read_progress
+    from utils.data_paths import get_data_db_path
+
+    table = "?"
+    try:
+        con = sqlite3.connect(
+            f"file:{get_data_db_path('pricing_v18.db')}?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT COUNT(*), MAX(rowid), SUM(LENGTH(norm_name)), "
+                "SUM(LENGTH(product_name)), MAX(last_seen) FROM our_catalog"
+            ).fetchone()
+            table = "-".join(str(v) for v in row)
+        finally:
+            con.close()
+    except Exception:                       # noqa: BLE001 — بصمة لا تكسر صفحة
+        pass
+    run_id = str((read_progress() or {}).get("run_id") or "")
+    return f"{table}|{run_id}"
+
+
+_SIG_TTL_SEC = 60.0
+_sig_memo: tuple[float, str] = (0.0, "")
+
+
+def _cached_signature() -> str:
+    """يحسب البصمة مرّة كل 60 ثانية لا مرّة كل رسم — بمذكّرة عادية لا كاش Streamlit.
+
+    قياس معزول داخل عملية واحدة (2026-07-25) بثلاث محاولات:
+    | التهيئة | الصفحة (وسيط) | صافي الكلفة |
+    |---|---|---|
+    | بلا بصمة (الأصل) | ~80-89م.ث | — |
+    | بصمة عند كل رسم | ~103م.ث | +17م.ث |
+    | بصمة داخل ``st.cache_data(ttl=60)`` | ~109م.ث | **+29م.ث** |
+
+    ``st.cache_data`` **أغلى من الاستعلام نفسه** (تجزئة المفتاح + تسلسل النتيجة)،
+    فطبقة «التسريع» كانت تُبطئ. المذكّرة الزمنية العادية تُكلّف ميكروثوانٍ.
+
+    لماذا 60 ثانية أصلاً: الصفحة تُعاد رسمها عند **كل** تفاعل (ترقيم · فلتر ·
+    إخفاء)، فجلسة تصفّح بستّين تفاعلاً كانت ستدفع ~1.0 ثانية — أي ما يقارب كلفة
+    إعادة البناء التي نتفاداها (1,151م.ث)، فيصير الكسب وهمياً.
+
+    النطاق عمليةٌ كاملة كـ``cache_resource`` (متغيّر وحدة لا ``session_state``)،
+    وتأخّر الكشف 60 ثانية مقابل 30 دقيقة قبل هذا التغيير.
+    """
+    global _sig_memo
+    now = time.monotonic()
+    if _sig_memo[1] and (now - _sig_memo[0]) < _SIG_TTL_SEC:
+        return _sig_memo[1]
+    sig = catalog_signature()
+    _sig_memo = (now, sig)
+    return sig
+
+
 def _matcher(st: Any):
-    """يبني مُطابِق الملكية من كتالوجنا — مشترك بين كل الجلسات (TTL 30 د) لا لكل جلسة.
+    """يبني مُطابِق الملكية من كتالوجنا — مشترك بين كل الجلسات، ويُبنى عند التغيّر.
 
     هـ1 (قياس فتح الصفحات 2026-07-22): الكاش السابق بـ``session_state`` كان يعيد
     البناء (~6-13 ثانية) عند كل جلسة متصفّح جديدة رغم ثبات الكتالوج غالباً؛
     ``st.cache_resource`` يشارك النتيجة بين كل الجلسات على الخادم — لا يمسّ
     ``MatchingService``/منطق المطابقة نفسه، فقط نطاق تخزين نتيجته.
+
+    2026-07-25: المفتاح صار بصمة الكتالوج بدل الاعتماد على انتهاء زمني وحده
+    (انظر ``catalog_signature``). ``max_entries=2`` يمنع تراكم مُطابِقات قديمة
+    في الذاكرة عند تغيّر البصمة — كل مُطابِق يحمل 11,566 عنصراً.
     """
     global _matcher_cache
     if _matcher_cache is None:
-        @st.cache_resource(ttl=1800, show_spinner="تحضير مطابقة الكتالوج…")
-        def _build():
+        @st.cache_resource(ttl=21600, max_entries=2,
+                           show_spinner="تحضير مطابقة الكتالوج…")
+        def _build(_sig: str):
             return build_ownership_matcher()
 
         _matcher_cache = _build
-    return _matcher_cache()
+    return _matcher_cache(_cached_signature())
 
 
 def _feed(st: Any, mode: str, sig: str, rows: list, matcher) -> list:
