@@ -542,7 +542,13 @@ def build_golden_description(product: Dict) -> str:
             card_items += f'<li style="margin:1px 0;"><strong>الاسم بالإنجليزية:</strong> {eng_name}</li>'
         if year and year != "-":
             card_items += f'<li style="margin:1px 0;"><strong>سنة الإصدار:</strong> {year}</li>'
-        card_items += '<li style="margin:1px 0;color:#8a7a4a;font-size:13px;">معلومة موثّقة من Fragrantica.</li>'
+        # سطر التوثيق يُطبع فقط عند تأريض حقيقي. مسار «Fragrantica» ليس كشطاً
+        # للموقع بل نداء Gemini مؤرَّض، وله احتياطيان بلا تأريض نوتاتهما من
+        # ذاكرة النموذج (engines/ai_engine.py:766-775 — تعليقه نفسه: «قد تُلفَّق»).
+        # ادّعاء «موثّقة من Fragrantica» فوق نوتات غير مؤرَّضة تلفيقُ مصدرٍ أمام
+        # العميل، وهو أثقل من حقل مجهول. المجهول يُسقَط سطره.
+        if product.get("_notes_grounded") is True:
+            card_items += '<li style="margin:1px 0;color:#8a7a4a;font-size:13px;">معلومة موثّقة من Fragrantica.</li>'
         card = (
             '<div style="background:#faf6ec;border-right:3px solid #ddb562;padding:6px 12px;margin:3px 0;">'
             '<h3 style="font-size:15px;color:#1a1a1a;border-bottom:1px solid #f5ecd4;padding-bottom:6px;'
