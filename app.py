@@ -116,11 +116,21 @@ def _make_analyze(
             counts = result.section_counts
             recovered = int(astats.get("catalog_recovered", 0) or 0)
             recovered_txt = f" · ♻️ {recovered:,} مُستردّ" if recovered else ""
+            # نتيجة الإنقاذ الحتمي كانت تُكتب في astats ولا تُقرأ أبداً: نجاحه
+            # وفشله سواء في الصمت. نُظهر العدد، ونُبرز الفشل تحذيراً مرئياً كي لا
+            # تبقى مستبعدات قابلة للإنقاذ بلا علم المالك.
+            salvaged = int(astats.get("deterministic_salvaged", 0) or 0)
+            salvaged_txt = f" · 🔎 {salvaged:,} مُنقَذ للمراجعة" if salvaged else ""
+            if astats.get("salvage_error"):
+                st.warning(
+                    "⚠️ تعذّر الإنقاذ الحتمي للمستبعدات — قد تبقى منتجات قابلة "
+                    f"للإنقاذ في «⚪ مستبعد». السبب: {astats['salvage_error']}"
+                )
             st.toast(
                 f"✅ تحليل مكتمل · 🔴 {counts.get(SectionType.PRICE_RAISE, 0):,} "
                 f"· 🟢 {counts.get(SectionType.PRICE_LOWER, 0):,} "
                 f"· 🔍 {mstats.get('confirmed_missing', 0):,} مفقود مؤكد"
-                f"{recovered_txt}",
+                f"{recovered_txt}{salvaged_txt}",
                 icon="✅",
             )
         except Exception as exc:
