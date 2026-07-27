@@ -11,11 +11,28 @@
 """
 import sqlite3
 
+import pytest
+
 import services.send_floor_guard as sfg
 import utils.make_helper as mh
+import utils.send_log as _sl
 from services.export_service import ExportService
 from services.send_floor_guard import split_below_floor
 from utils.db_manager import _normalize_for_store
+
+
+@pytest.fixture(autouse=True)
+def _isolate_send_log(monkeypatch, tmp_path):
+    """يعزل ``send_log`` إلى قاعدة مؤقتة لكل اختبار في هذا الملف.
+
+    اختبار ``send_price_updates`` يتحقّق من نظافة ``send_log`` — وكان يفحصها في
+    ``pricing_v18.db`` الحيّ ويكتب فيها صفّاً وهمياً («عطر شانيل»/190) مع **كل
+    تشغيل للبوّابة**، أي مع كل commit عبر خطّاف pre-commit. قِيس حيّاً 2026-07-26:
+    1,657 ⇒ 1,658 من تشغيل هذا الملف وحده.
+    نفس عزل ``tests/test_export_service.py:_isolate_send_log``."""
+    db = str(tmp_path / "sendlog.db")
+    monkeypatch.setattr(_sl, "get_data_db_path", lambda *_a, **_k: db)
+    _sl.init_send_log(db)
 
 
 def _mk_db(tmp_path, rows, filename="market.db"):
