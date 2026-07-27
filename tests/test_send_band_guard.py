@@ -11,11 +11,28 @@
 """
 import sqlite3
 
+import pytest
+
 import services.send_band_guard as sbg
 import utils.make_helper as mh
+import utils.send_log as _sl
 from services.export_service import ExportService
 from services.send_band_guard import split_outside_band
 from utils.db_manager import _normalize_for_store
+
+
+@pytest.fixture(autouse=True)
+def _isolate_send_log(monkeypatch, tmp_path):
+    """يعزل ``send_log`` إلى قاعدة مؤقتة لكل اختبار في هذا الملف.
+
+    اختبارات العقفين تستدعي ``log_send`` بلا توجيه القاعدة، فكانت تكتب **صفّين
+    وهميّين في ``pricing_v18.db`` الحيّ مع كل تشغيل للبوّابة** («عطر شانيل»/210
+    و«عطر قسم آخر»/999) — أي مع كل commit، لأن خطّاف pre-commit يشغّل البوّابة.
+    قِيس حيّاً 2026-07-26: 1,655 ⇒ 1,657 من تشغيل هذا الملف وحده.
+    نفس عزل ``tests/test_export_service.py:_isolate_send_log``."""
+    db = str(tmp_path / "sendlog.db")
+    monkeypatch.setattr(_sl, "get_data_db_path", lambda *_a, **_k: db)
+    _sl.init_send_log(db)
 
 
 def _mk_db(tmp_path, rows, filename="market.db"):
