@@ -116,6 +116,8 @@ def _post_to_webhook(url: str, payload: Any) -> Dict:
                         "status_code": 0, "body": "", "state": "held_outside_band",
                         "product_id": None, "blocked_low_price": blocked_low_price,
                         "held_outside_band": held_outside_band}
+            from services.send_band_guard import record_and_strip_band_overrides
+            payload[env_key] = record_and_strip_band_overrides(payload[env_key])
     try:
         headers = {"Content-Type": "application/json"}
         resp = requests.post(url, json=payload, headers=headers, timeout=TIMEOUT)

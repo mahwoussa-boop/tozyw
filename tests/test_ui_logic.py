@@ -2,7 +2,9 @@
 import pandas as pd
 
 from core.enums import SectionType
-from ui.components.action_bar import chunk_payload, page_keys, send_in_batches
+from ui.components.action_bar import (
+    _delivery_identifiers, chunk_payload, page_keys, send_in_batches,
+)
 from ui.components.filter_bar import Filters, apply_filters, options_for
 from ui.components.pagination import paginate
 from ui.components.product_card import build_card, card_tool_links
@@ -304,6 +306,30 @@ def test_send_in_batches_threads_envelope() -> None:
         svc, "http://x", [1], batch_size=5, sleep=lambda _s: None, envelope="data",
     )
     assert svc.envelopes == ["data"]
+
+
+def test_send_in_batches_exposes_only_confirmed_payload_to_callback() -> None:
+    class _ConfirmedService:
+        def post_to_make(self, _url, chunk, **_kwargs):
+            return {
+                "success": True, "confirmed": True,
+                "delivered_items": [chunk[0]],
+            }
+
+    confirmed: list[int] = []
+    out = send_in_batches(
+        _ConfirmedService(), "http://x", [1, 2], batch_size=2,
+        sleep=lambda _s: None, confirmed_items_cb=confirmed.extend,
+    )
+    assert out["sent"] == 2
+    assert confirmed == [1]
+
+
+def test_delivery_identifiers_use_payload_identity() -> None:
+    assert _delivery_identifiers([
+        {"NO": "42", "name": "عطر A"},
+        {"product_id": 7, "اسم المنتج": "عطر B"},
+    ]) == ({"42", "7"}, {"عطر A", "عطر B"})
 
 
 class _FloorGuardStubService:

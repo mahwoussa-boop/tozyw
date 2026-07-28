@@ -131,7 +131,7 @@ def render_quick_send(
     sent_price = float(items[0].get("سعر المنتج", 0))
     with st.spinner("جاري الإرسال لـ Make…"):
         result = export_service.post_to_make(webhook, items, envelope="data")
-    if result.get("success"):
+    if result.get("confirmed"):
         state.mark_missing_processed(link)
         state.log_action(
             key=link, name=str(_g(row, COL_COMP_NAME)), action="إرسال سريع (مفقود)",
@@ -141,6 +141,13 @@ def render_quick_send(
         state.persist_results()
         st.success(f"✅ أُرسل بسعر {sent_price:,.0f} ر.س")
         st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من قسم المفقودات
+    elif result.get("state") == "accepted":
+        # 202/2xx فارغ = استلم Make الطلب فقط؛ لا نخفي بطاقة المنتج ولا
+        # نعلّمه كمُعالَج قبل عودة product_id مؤكّد من سلة.
+        st.warning(
+            "📨 استلم Make الطلب، لكن إنشاء المنتج لم يتأكد في سلة بعد. "
+            "أبقينا البطاقة ظاهرة لحمايتها من نجاح كاذب."
+        )
     else:
         # رسالة الخطأ الحقيقية من Make (response.text) — لا رقم الحالة فقط.
         st.error(

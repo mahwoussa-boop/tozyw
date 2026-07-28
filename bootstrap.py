@@ -274,6 +274,7 @@ def run_missing_analysis(
         # قصّ حارس الذاكرة: يُمرَّر ليُعرَض للمالك — لا ليُدفن في سجلّ.
         "capped": bool(getattr(_ci, "last_capped", False)),
         "cap_limit": int(getattr(_ci, "last_cap_limit", 0) or 0),
+        "cap_skipped_rows": int(getattr(_ci, "last_cap_skipped_rows", 0) or 0),
     }
 
 

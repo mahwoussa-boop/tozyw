@@ -260,6 +260,9 @@ def _analysis_job(upload_path: str, filename: str, run_id: str) -> None:
         sections, result, missing_clean, astats = run_pricing_analysis(
             container, our_df, missing_df=missing_df,
         )
+        _write_progress({
+            "matching_subphases_sec": dict(astats.get("matching_subphases_sec") or {}),
+        })
 
         # ── 🔎 إنقاذ حتمي: كان يجري في المسار المتزامن (app.py) وحده ──
         # وهذا المشغّل هو المسار الفعلي لكل تحليل طويل، فكانت كل نتائجه تُحفَظ

@@ -30,7 +30,8 @@ def _tmp_db(monkeypatch, tmp_path):
 
 def _svc(posts):
     return ExportService(
-        poster=lambda url, json, headers, timeout: posts.append(json) or _Resp(200))
+        poster=lambda url, json, headers, timeout: posts.append(json) or _Resp(
+            200, '{"ok": true, "product_id": 123}'))
 
 
 def _rows(db, cols="webhook_type,sku,success,http_status"):

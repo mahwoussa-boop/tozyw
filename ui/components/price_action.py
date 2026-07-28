@@ -55,7 +55,7 @@ def _row_visual_data(row: Any, card: CardView, section_value: str) -> dict:
 
 def _send_update(
     st: Any, row: Any, section_value: str, target: float,
-    state: AppState, card: CardView,
+    state: AppState, card: CardView, *, band_override_reason: str = "",
 ) -> None:
     """يرسل تحديث سعر منتج واحد إلى Make (WEBHOOK_UPDATE_PRICES) ويعلّمه معالَجاً."""
     url = os.environ.get("WEBHOOK_UPDATE_PRICES", "")
@@ -74,13 +74,16 @@ def _send_update(
         st.error("⚠️ رقم المنتج (NO / Salla ID) مفقود — تعذّر الإرسال. تأكد من وجود عمود No أو رقم_المنتج في الكتالوج.")
         return
     products[0]["price"] = float(target)  # احترام السعر المستهدف الذي اختاره المستخدم
+    if band_override_reason.strip():
+        products[0]["_band_override_reason"] = band_override_reason.strip()
     try:
         with st.spinner("جاري إرسال تحديث السعر…"):
             result = service.post_to_make(url, products)
     except Exception as exc:
         st.error(f"❌ خطأ في الاتصال بـ Make: {exc}")
         return
-    if result.get("success"):
+    if result.get("confirmed"):
+        st.session_state.pop(_band_override_state_key(card), None)
         # ── بروتوكول الإخلاء الكامل ──
         state.mark_price_processed(card.our_sku)   # تعليم كـ«معالَج» (يُستبعد من visible_dataframe)
         state.hide(card.our_name)                  # إخفاء بالاسم أيضاً (طبقة أمان ثانية)
@@ -97,6 +100,18 @@ def _send_update(
         st.success(f"✅ أُرسل تحديث السعر: {target:,.0f} ر.س")
         st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
     else:
+        if result.get("state") == "accepted":
+            st.warning(
+                "📨 استلم Make الطلب، لكن تحديث سلة لم يتأكد بعد؛ أبقينا المنتج في قائمة المراجعة."
+            )
+            return
+        if result.get("state") == "held_outside_band":
+            reason = (result.get("held_outside_band") or [{}])[0].get("blocked_reason", "")
+            st.session_state[_band_override_state_key(card)] = {
+                "target": float(target), "guard_reason": reason,
+            }
+            st.warning(f"🛑 حُجز التحديث خارج نطاق السعر. {reason}")
+            return
         # رسالة الخطأ الحقيقية من Make (response.text) — لا رقم الحالة فقط.
         error_body = result.get('body') or result.get('error') or ''
         status = result.get('status_code', '?')
@@ -131,9 +146,13 @@ def _send_quantity_update(
     except Exception as exc:
         st.error(f"❌ خطأ في الاتصال بـ Make: {exc}")
         return
-    if result.get("success"):
+    if result.get("confirmed"):
         label = "نفذ (الكمية = 0)" if quantity == 0 else f"الكمية = {quantity}"
         st.success(f"✅ أُرسل تحديث المخزون «{card.our_name[:30]}»: {label}")
+    elif result.get("state") == "accepted":
+        st.warning(
+            "📨 استلم Make الطلب، لكن تحديث سلة لم يتأكد بعد؛ لم نعرضه كنجاح نهائي."
+        )
     else:
         # رسالة الخطأ الحقيقية من Make (response.text) — لا رقم الحالة فقط.
         error_body = result.get("body") or result.get("error") or ""
@@ -158,6 +177,40 @@ def _ignore_product(
     state.persist_results()
     st.toast(f"🚫 تم تجاهل «{card.our_name[:40]}»", icon="🚫")
     st.rerun()  # ⚡ إخلاء فوري — البطاقة تختفي من القسم الحالي
+
+
+def _band_override_state_key(card: CardView) -> str:
+    return f"_band_override_{card.our_sku or card.our_name}"
+
+
+def _render_band_override(
+    st: Any, row: Any, state: AppState, card: CardView,
+    section_value: str, key: str,
+) -> None:
+    """واجهة تجاوز لمرة واحدة: لا إرسال خارج النطاق بلا سبب صريح."""
+    pending = st.session_state.get(_band_override_state_key(card))
+    if not isinstance(pending, dict):
+        return
+
+    with st.expander("🛑 تجاوز مسجّل لسياج السعر", expanded=True):
+        st.caption(str(pending.get("guard_reason") or "خارج نطاق ±20% من وسيط السوق"))
+        reason = st.text_area(
+            "سبب التجاوز (إلزامي)", key=f"band_reason_{key}",
+            placeholder="مثال: عرض رسمي موثق من المنافس أو قرار تسعير موسمي",
+        )
+        confirm_col, cancel_col = st.columns(2)
+        if cancel_col.button("إلغاء", key=f"band_cancel_{key}", use_container_width=True):
+            st.session_state.pop(_band_override_state_key(card), None)
+            st.rerun()
+        if confirm_col.button("تجاوز وإرسال", key=f"band_confirm_{key}", type="primary",
+                              use_container_width=True):
+            if not reason.strip():
+                st.error("اكتب سبب التجاوز قبل الإرسال.")
+                return
+            _send_update(
+                st, row, section_value, float(pending.get("target") or 0), state, card,
+                band_override_reason=reason,
+            )
 
 
 def render_price_action(
@@ -200,6 +253,8 @@ def render_price_action(
     if col_send.button(label, key=f"upd_{key}", type="primary",
                        use_container_width=True):
         _send_update(st, row, section_value, float(target), state, card)
+
+    _render_band_override(st, row, state, card, section_value, key)
 
     # ── إدارة المخزون: تحديث الكمية / تصفير (0 ⇒ «نفذ لدينا») — اختياري، لا يمسّ السعر ──
     with st.expander("📦 إدارة المخزون", expanded=False):

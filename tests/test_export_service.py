@@ -138,13 +138,40 @@ def test_post_to_make_data_envelope_and_real_error_body() -> None:
     assert "Invalid product" in result["error"]
 
 
-def test_post_to_make_accepts_202() -> None:
+def test_post_to_make_202_is_accepted_not_confirmed() -> None:
     class _Resp:
         status_code = 202
         text = "Accepted"
 
     svc = ExportService(poster=lambda *a, **k: _Resp())
-    assert svc.post_to_make("http://hook", [{"NO": "1"}])["success"] is True
+    result = svc.post_to_make("http://hook", [{"NO": "1"}])
+    assert result["success"] is True
+    assert result["state"] == "accepted"
+    assert result["confirmed"] is False
+
+
+def test_new_product_requires_salla_product_id_before_confirmation() -> None:
+    class _Resp:
+        status_code = 200
+        text = '{"ok": true}'
+
+    svc = ExportService(poster=lambda *a, **k: _Resp())
+    result = svc.post_to_make("http://hook", [{"اسم المنتج": "عطر"}], envelope="data")
+    assert result["success"] is True
+    assert result["state"] == "accepted"
+    assert result["confirmed"] is False
+
+
+def test_new_product_with_salla_product_id_is_confirmed() -> None:
+    class _Resp:
+        status_code = 200
+        text = '{"ok": true, "product_id": 12345}'
+
+    svc = ExportService(poster=lambda *a, **k: _Resp())
+    result = svc.post_to_make("http://hook", [{"اسم المنتج": "عطر"}], envelope="data")
+    assert result["success"] is True
+    assert result["state"] == "confirmed"
+    assert result["confirmed"] is True and result["product_id"] == 12345
 
 
 def test_to_csv_returns_text() -> None:

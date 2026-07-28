@@ -334,7 +334,10 @@ class ExportService:
         «data» للمنتجات الجديدة/المفقودة (BasicFeeder يقرأ ``{{1.data}}`` — راجع
         ``make/new_products_blueprint.json``). عند الفشل يُعاد ``body`` = نص رد Make
         الحقيقي (``response.text``) لإظهار سبب الرفض في الواجهة، لا رقم الحالة فقط.
-        كما يُقبل ``201/202`` نجاحاً (Make يعيد أحياناً ``202 Accepted``).
+        استلام Make للطلب ليس تأكيداً لإنشاء/تحديث المنتج: ``202 Accepted``
+        أو ردّ 2xx فارغ يعيدان ``state=accepted`` و``confirmed=False``.
+        يبقى ``success`` متوافقاً مع المتصلين القدامى ويعني نجاح النقل فقط؛
+        على الواجهة التي ستخفي بطاقة أن تعتمد ``confirmed`` حصراً.
         """
         if not url:
             raise ExportError("Webhook URL غير مهيّأ")
@@ -355,7 +358,10 @@ class ExportService:
                 kept.append(_it)
             products = kept
             if not products:  # الكل مكرّر موجود مسبقاً — لا POST، والمنتج قائم فعلاً
-                return {"success": True, "status_code": 0, "body": "", "skipped_duplicate": True}
+                return {
+                    "success": True, "confirmed": True, "state": "confirmed",
+                    "status_code": 0, "body": "", "skipped_duplicate": True,
+                }
         # ── السياج الظِّلّي (م2): تدوين فقط — لا يغيّر السعر ولا يمنع الإرسال ──
         try:
             from services.pricing_shadow import record_shadow
@@ -366,15 +372,22 @@ class ExportService:
         from services.send_floor_guard import split_below_floor
         products, blocked_low_price = split_below_floor(products)
         if not products:
-            return {"success": True, "status_code": 0, "body": "",
-                    "blocked_low_price": blocked_low_price, "held_outside_band": []}
+            return {
+                "success": True, "confirmed": False, "state": "blocked_low_price",
+                "status_code": 0, "body": "", "blocked_low_price": blocked_low_price,
+                "held_outside_band": [],
+            }
         # ── سياج نطاق v1 (أ4، مرحلة 1 — قسم "سعر أعلى" فقط): يحجز خارج ±20% من الوسيط ──
         from services.send_band_guard import split_outside_band
         products, held_outside_band = split_outside_band(products)
         if not products:
-            return {"success": True, "status_code": 0, "body": "",
-                    "blocked_low_price": blocked_low_price,
-                    "held_outside_band": held_outside_band}
+            return {
+                "success": True, "confirmed": False, "state": "held_outside_band",
+                "status_code": 0, "body": "", "blocked_low_price": blocked_low_price,
+                "held_outside_band": held_outside_band,
+            }
+        from services.send_band_guard import record_and_strip_band_overrides
+        products = record_and_strip_band_overrides(products)
         poster = self._poster
         if poster is None:  # pragma: no cover - شبكة حقيقية
             import requests
@@ -387,24 +400,47 @@ class ExportService:
             )
         except Exception as exc:
             self._log_send_batch(wtype, products, 0, False, str(exc))
-            return {"success": False, "error": str(exc), "body": "", "status_code": 0}
+            return {
+                "success": False, "confirmed": False, "state": "failed",
+                "error": str(exc), "body": "", "status_code": 0,
+            }
         code = getattr(resp, "status_code", None)
         try:
             body = (getattr(resp, "text", "") or "")[:1000]
         except Exception:
             body = ""
-        success = code in (200, 201, 202, 204)
+        http_ok = code in (200, 201, 202, 204)
+        # نستخدم عقد Make الموحّد بدلاً من اعتبار كل 2xx نجاحاً نهائياً.
+        from utils.make_helper import parse_webhook_result
+        outcome = parse_webhook_result(bool(http_ok), int(code or 0), body)
+        state = str(outcome["state"])
+        product_id = outcome.get("product_id")
+        # إنشاء منتج جديد بلا Salla ID ليس تأكيداً؛ إبقاء البطاقة يمنع نجاحاً
+        # كاذباً حتى لو أعاد السيناريو JSON {ok:true} ناقصاً.
+        if wtype == "new" and state == "confirmed" and not product_id:
+            state = "accepted"
+            outcome["message"] = (
+                "📨 استلم Make الطلب، لكن لم يُعِد معرّف منتج من سلة بعد"
+            )
+        confirmed = state == "confirmed"
         result: dict[str, Any] = {
-            "success": success, "status_code": code, "body": body,
+            "success": http_ok and state != "failed",
+            "confirmed": confirmed, "state": state,
+            "product_id": product_id, "message": outcome["message"],
+            "status_code": code, "body": body,
+            # Keep the exact accepted payload so a mixed bulk batch can mark
+            # only confirmed rows as processed in the UI.
+            "delivered_items": list(products) if confirmed else [],
         }
-        if not success:
+        if not result["success"]:
             # رسالة الخطأ الحقيقية من Make (سبب الرفض) لا رقم الحالة فقط.
             result["error"] = f"HTTP {code}: {body}" if body else f"HTTP {code}"
         if blocked_low_price:
             result["blocked_low_price"] = blocked_low_price
         if held_outside_band:
             result["held_outside_band"] = held_outside_band
-        self._log_send_batch(wtype, products, code or 0, success, body or "")
+        # ``send_log.success`` دليل إرسال نهائي فقط، لا مجرد قبول HTTP.
+        self._log_send_batch(wtype, products, code or 0, confirmed, body or "")
         return result
 
     @staticmethod

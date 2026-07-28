@@ -2761,6 +2761,7 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
     end-of-run counters + invariant check.
     """
     import traceback as _tb
+    from time import perf_counter as _perf_counter
     from observability.ledger import (
         NullLedger, state_from_status, ingest_comp_df,
         make_comp_id, CONFIRMED_MATCH, REJECTED_STRUCTURAL,
@@ -2777,6 +2778,8 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         "no_competitor_found": 0,
         "excluded_sets": 0,
     }
+    _subphase_timings: dict[str, float] = {}
+    _stage_started = _perf_counter()
     our_col       = _name_col_for_analysis(our_df)
     our_price_col = _fcol(our_df, ["سعر المنتج","السعر","سعر","Price","price","PRICE"])
     our_id_col    = _fcol_optional(our_df, [
@@ -2797,8 +2800,10 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
 
     # ⚡ v22: Enrich brand vocabulary with competitor brands BEFORE building indices
     enrich_known_brands(comp_dfs=comp_dfs)
+    _subphase_timings["brand_vocabulary"] = round(_perf_counter() - _stage_started, 4)
 
     # ── بناء الفهارس المسبقة ──
+    _stage_started = _perf_counter()
     indices = {}
     # Phase 0: remember (competitor, url) → comp_id so transition sites can
     # reconstruct the id from the cand dict without piggy-backing on CompIndex.
@@ -2830,6 +2835,8 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
             _lg.getLogger("engines.engine").warning(
                 "ledger ingest error for %s: %s", cname, _ie,
             )
+
+    _subphase_timings["comp_index"] = round(_perf_counter() - _stage_started, 4)
 
     def _cand_comp_id(cand):
         """Rebuild the ledger comp_id for a candidate returned by CompIndex."""
@@ -2980,6 +2987,7 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         return s
 
     # ⚡ PERFORMANCE FIX: استبدال iterrows البطيء بـ to_dict('records')
+    _stage_started = _perf_counter()
     for i, row in enumerate(our_df.to_dict('records')):
         product = str(row.get(our_col, "")).strip()
         our_no  = _cell_clean(row, our_no_col)
@@ -3149,11 +3157,15 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         if progress_callback:
             progress_callback((i + 1) / total, results)
 
+    _subphase_timings["candidate_matching"] = round(_perf_counter() - _stage_started, 4)
+    _stage_started = _perf_counter()
     _flush()
     _drain_pending()
     _ai_executor.shutdown(wait=True)
+    _subphase_timings["ai_drain"] = round(_perf_counter() - _stage_started, 4)
 
     # ── Phase 0: end-of-run ledger sweep + invariant check ───────────────
+    _stage_started = _perf_counter()
     try:
         swept = _led.sweep_untransitioned(
             default_state=REJECTED_LOW_CONFIDENCE,
@@ -3174,11 +3186,15 @@ def run_full_analysis(our_df, comp_dfs, progress_callback=None, use_ai=True,
         )
 
     # ── تنظيف الذاكرة بعد المعالجة الثقيلة ──────────────────────────────
+    _subphase_timings["ledger_finalize"] = round(_perf_counter() - _stage_started, 4)
+    _stage_started = _perf_counter()
     _out = pd.DataFrame(results)
     del results
     del indices
     del pending
     gc.collect()
+    _subphase_timings["result_materialization"] = round(_perf_counter() - _stage_started, 4)
+    audit_stats["matching_subphases_sec"] = _subphase_timings
 
     return _out, audit_stats
 

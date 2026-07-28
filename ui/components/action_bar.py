@@ -67,6 +67,7 @@ def send_in_batches(
     max_retries: int = _MAX_RETRIES,
     sleep: Callable[[float], Any] = time.sleep,
     progress_cb: Optional[Callable[[int, int], Any]] = None,
+    confirmed_items_cb: Optional[Callable[[list], Any]] = None,
     envelope: str = "products",
 ) -> dict[str, Any]:
     """يرسل الحمولة على دفعات مع إعادة محاولة وتراجع أُسّي (نقل send_batch_smart).
@@ -89,7 +90,7 @@ def send_in_batches(
         for attempt in range(1, max_retries + 1):
             try:
                 res = service.post_to_make(url, chunk, envelope=envelope)
-                ok = bool(res.get("success"))
+                ok = bool(res.get("confirmed", res.get("success")))
                 if not ok:
                     last_err = str(
                         res.get("body") or res.get("error")
@@ -107,6 +108,13 @@ def send_in_batches(
         blocked_low_price.extend(_blocked)
         held_outside_band.extend(_held)
         sent += (len(chunk) - len(_blocked) - len(_held)) if ok else 0
+        if ok and confirmed_items_cb:
+            # The ExportService provides this field only after Make/Salla
+            # confirmation.  Do not infer it from the HTTP response or from
+            # the original chunk: guards may have held some rows.
+            confirmed_items = res.get("delivered_items", [])
+            if isinstance(confirmed_items, list):
+                confirmed_items_cb(confirmed_items)
         failed += 0 if ok else len(chunk)
         if not ok and last_err:
             errors.append(last_err)
@@ -120,6 +128,20 @@ def send_in_batches(
         "blocked_low_price": blocked_low_price,
         "held_outside_band": held_outside_band,
     }
+
+
+def _delivery_identifiers(items: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
+    """Return normalized Salla identifiers and names from confirmed payload items."""
+    skus: set[str] = set()
+    names: set[str] = set()
+    for item in items:
+        sku = str(item.get("NO") or item.get("product_id") or "").strip()
+        name = str(item.get("name") or item.get("اسم المنتج") or "").strip()
+        if sku:
+            skus.add(sku)
+        if name:
+            names.add(name)
+    return skus, names
 
 
 def _webhook_env(key: str) -> str:
@@ -200,8 +222,10 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
             text=f"جاري الإرسال ({done}/{total})…",
         )
 
+    confirmed_items: list[dict[str, Any]] = []
     result = send_in_batches(
-        service, url, products, progress_cb=_on_progress, envelope=envelope,
+        service, url, products, progress_cb=_on_progress,
+        confirmed_items_cb=confirmed_items.extend, envelope=envelope,
     )
     bar.progress(1.0, text="اكتمل ✓")
     if result["sent"]:
@@ -210,10 +234,11 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
             note += f" · ❌ فشل {result['failed']}"
         st.success(note)
 
-        # ── تعليم المنتجات كمُعالَجة (الإصلاح الحاسم) ──
+        # ── تعليم المنتجات كمُعالَجة بعد التأكيد فقط ──
         from conf.constants import COL_COMP_LINK, COL_COMP_NAME, COL_OUR_NAME, COL_OUR_ID
         state = st.session_state.get("_app_state_v2")
         if state:
+            confirmed_skus, confirmed_names = _delivery_identifiers(confirmed_items)
             for _, row in df.iterrows():
                 try:
                     getter = row.get if hasattr(row, "get") else (lambda k, d=None: d)
@@ -228,6 +253,14 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
                         price = float(getter("سعر_المنافس", 0) or getter("السعر", 0) or 0)
                     except (TypeError, ValueError):
                         pass
+
+                    is_confirmed = (
+                        key == "missing" and name in confirmed_names
+                    ) or (
+                        key != "missing" and sku in confirmed_skus
+                    )
+                    if not is_confirmed:
+                        continue
 
                     if key == "missing" and link:
                         state.mark_missing_processed(link)

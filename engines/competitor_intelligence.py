@@ -311,7 +311,10 @@ class CompetitorIntelligence:
                 "SELECT product_name, brand, category, image_url, price, competitor, image_urls, "
                 "COALESCE(first_seen_at, added_at, '') "
                 f"FROM competitor_products_store {where} "
-                f"{'AND' if where else 'WHERE'} price > 0",
+                f"{'AND' if where else 'WHERE'} price > 0 "
+                "ORDER BY price DESC, COALESCE(first_seen_at, added_at, '') DESC, "
+                "LOWER(COALESCE(brand, '')) ASC, LOWER(COALESCE(product_name, '')) ASC, "
+                "LOWER(COALESCE(competitor, '')) ASC",
                 params
             )
         except Exception as e:
@@ -340,6 +343,7 @@ class CompetitorIntelligence:
         except (TypeError, ValueError):
             _MAX_UNIQUE = 250000
         _capped = False
+        _skipped_rows = 0
         missing_map = {}  # fingerprint → aggregated data
         for row in _stream_rows():
             _pn, _br, _cat, _img, _price_raw, _comp, _imgs, _fs = (
@@ -359,6 +363,7 @@ class CompetitorIntelligence:
                 # نتابع تجميع الموجود (أسعار/منافسون يبقون دقيقين) — أقلّ القصّ ضرراً.
                 if len(missing_map) >= _MAX_UNIQUE:
                     _capped = True
+                    _skipped_rows += 1
                     continue
                 missing_map[fp] = {
                     "fingerprint": fp,
@@ -409,11 +414,12 @@ class CompetitorIntelligence:
         # لأشهر — فاختفت الشريحة الغالية كلها وبقي أعلى سعر 402.5 ر.س.)
         self.last_capped = _capped
         self.last_cap_limit = _MAX_UNIQUE
+        self.last_cap_skipped_rows = _skipped_rows
         if _capped:
             log.warning(
                 "find_missing: بلغ سقف المفقودات الفريدة %d (MISSING_MAX_UNIQUE) — "
-                "أُوقف إنشاء عناصر فريدة جديدة لحماية الذاكرة. ارفع السقف أو ضيّق "
-                "الفلاتر إن لزم عرض المزيد.", _MAX_UNIQUE,
+                "أُوقف إنشاء عناصر فريدة جديدة لحماية الذاكرة. السقف 250000 "
+                "معتمد؛ لا يُرفع قبل قياس الذاكرة في تشغيل طبيعي.", _MAX_UNIQUE,
             )
 
         # تحويل لقائمة مرتبة

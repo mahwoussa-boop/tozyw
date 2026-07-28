@@ -11,10 +11,11 @@ from typing import Any, Optional
 
 _logger = logging.getLogger(__name__)
 
-_EVENT_TYPES = frozenset({"send_price", "send_new", "ignore", "recover"})
+_EVENT_TYPES = frozenset({"send_price", "send_new", "ignore", "recover", "band_override"})
 _ACTION_AR = {
     "send_price": "إرسال تحديث سعر", "send_new": "إرسال منتج مفقود",
     "ignore": "تجاهل/حذف ناعم", "recover": "استرجاع من المحذوفات",
+    "band_override": "تجاوز مسجّل لسياج نطاق السعر",
 }
 
 

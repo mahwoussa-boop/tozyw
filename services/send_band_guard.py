@@ -27,6 +27,40 @@ from typing import Any, Optional
 # الأقسام المفعَّل فيها فرض سياج v1 — مرحلتان مُفعَّلتان الآن (raise ثم lower).
 # تفريغها (set()) يعيد الوضع لظلّ-فقط فوراً بلا حذف كود — مسار تراجع فوري.
 ENFORCED_SECTIONS: set = {"raise", "lower"}
+_OVERRIDE_REASON_KEY = "_band_override_reason"
+_OVERRIDE_APPLIED_KEY = "_band_override_applied"
+_OVERRIDE_GUARD_REASON_KEY = "_band_override_guard_reason"
+
+
+def record_and_strip_band_overrides(items: Optional[list]) -> list:
+    """يسجل تجاوزات النطاق ثم يزيل حقول التحكم قبل إرسال حمولة Make.
+
+    لا يمكن للمُستدعي تمرير ``_band_override_reason`` وحده لتجاوز الحارس؛
+    الحارس نفسه يضيف ``_band_override_applied`` فقط بعد تحقق النطاق.
+    """
+    cleaned: list = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        row = dict(item)
+        reason = str(row.pop(_OVERRIDE_REASON_KEY, "") or "").strip()
+        applied = bool(row.pop(_OVERRIDE_APPLIED_KEY, False))
+        guard_reason = str(row.pop(_OVERRIDE_GUARD_REASON_KEY, "") or "")
+        if applied and reason:
+            try:
+                from services.decision_journal import record_decision
+                record_decision(
+                    "band_override", str(row.get("name") or row.get("product_name") or ""),
+                    str(row.get("section") or ""), chosen=row.get("price"),
+                    extra={"reason": reason, "guard_reason": guard_reason,
+                           "sku": str(row.get("NO") or row.get("product_id") or "")},
+                )
+            except Exception:
+                # دفتر القرار دفاعي، ولا ينبغي أن يقلب إرسالاً مؤكداً إلى فشل.
+                pass
+        cleaned.append(row)
+    return cleaned
 
 
 def _reason_text(verdict: str, price: float, median: float) -> str:
@@ -79,7 +113,16 @@ def split_outside_band(
                 median, stale = (hit[0], hit[1]) if hit else (None, None)
                 verdict = verdict_for(price, median, stale)
                 if verdict in ("below_band", "above_band"):
-                    held.append({**item, "blocked_reason": _reason_text(verdict, price, median)})
+                    guard_reason = _reason_text(verdict, price, median)
+                    override_reason = str(item.get(_OVERRIDE_REASON_KEY, "") or "").strip()
+                    if override_reason:
+                        allowed.append({
+                            **item,
+                            _OVERRIDE_APPLIED_KEY: True,
+                            _OVERRIDE_GUARD_REASON_KEY: guard_reason,
+                        })
+                    else:
+                        held.append({**item, "blocked_reason": guard_reason})
                 else:
                     allowed.append(item)
             return allowed, held
