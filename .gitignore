@@ -19,6 +19,9 @@ env/
 *.swp
 *.swo
 
+# Local Claude permissions and machine-specific settings
+.claude/settings.local.json
+
 # Testing
 .pytest_cache/
 .coverage
