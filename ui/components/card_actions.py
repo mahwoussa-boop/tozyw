@@ -17,6 +17,9 @@ from conf.constants import (
     COL_COMP_LINK,
     COL_COMP_NAME,
     COL_COMP_PRICE,
+    COL_OUR_ID,
+    COL_OUR_NAME,
+    COL_OUR_PRICE,
     COL_SIZE,
     COL_TYPE,
 )
@@ -55,6 +58,43 @@ def _missing_row_data(row: Any) -> dict:
         "comp_price": _price(row),
         "comp_link": str(_g(row, COL_COMP_LINK, "")),
     }
+
+
+def _append_confirmed_catalog_row(state: Any, catalog_row: Any) -> bool:
+    """يحدّث لقطة كتالوج الجلسة بعد مزامنة DB الناجحة، بلا تكرار."""
+    if not isinstance(catalog_row, dict):
+        return False
+    product_id = str(catalog_row.get("product_id") or "").strip()
+    product_name = str(catalog_row.get("product_name") or "").strip()
+    if not product_id or not product_name:
+        return False
+    try:
+        price = float(catalog_row.get("price") or 0)
+    except (TypeError, ValueError):
+        price = 0.0
+    frame = getattr(state, "our_catalog", None)
+    record = {
+        COL_OUR_ID: product_id, COL_OUR_NAME: product_name, COL_OUR_PRICE: price,
+    }
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        state.our_catalog = pd.DataFrame([record])
+        return True
+    updated = frame.copy()
+    if COL_OUR_ID in updated.columns:
+        matched = updated[COL_OUR_ID].astype(str).str.strip() == product_id
+        if matched.any():
+            target = matched.idxmax()
+            for column, value in record.items():
+                if column in updated.columns:
+                    updated.at[target, column] = value
+            state.our_catalog = updated
+            return True
+    row = {column: None for column in updated.columns}
+    for column, value in record.items():
+        if column in row:
+            row[column] = value
+    state.our_catalog = pd.concat([updated, pd.DataFrame([row])], ignore_index=True)
+    return True
 
 
 def render_quick_send(
@@ -132,6 +172,8 @@ def render_quick_send(
     with st.spinner("جاري الإرسال لـ Make…"):
         result = export_service.post_to_make(webhook, items, envelope="data")
     if result.get("confirmed"):
+        if result.get("catalog_synced"):
+            _append_confirmed_catalog_row(state, result.get("catalog_row"))
         state.mark_missing_processed(link)
         state.log_action(
             key=link, name=str(_g(row, COL_COMP_NAME)), action="إرسال سريع (مفقود)",

@@ -290,6 +290,44 @@ def to_new_products_payload(df: pd.DataFrame | None) -> list[dict[str, Any]]:
     return items
 
 
+def confirmed_new_catalog_row(
+    item: dict[str, Any], product_id: Any,
+) -> Optional[dict[str, Any]]:
+    """يبني صف كتالوج محلي من تأكيد Salla، لا من معرّف المصدر المرسل.
+
+    يجب أن يأتي ``product_id`` من رد Make/Salla بعد الإنشاء. أي قيمة كانت في
+    الحمولة الأصلية قد تكون معرّف منافس أو SKU مقترحاً، ولا تصلح لإثبات الملكية.
+    """
+    salla_id = _clean_pid(product_id)
+    name = str(
+        item.get("أسم المنتج") or item.get("اسم المنتج") or item.get("name") or ""
+    ).strip()
+    if not salla_id or not name:
+        return None
+    return {
+        "product_id": salla_id,
+        "product_name": name,
+        "price": _safe_float(item.get("سعر المنتج", item.get("price", 0))),
+    }
+
+
+def sync_confirmed_new_product(item: dict[str, Any], product_id: Any) -> dict[str, Any]:
+    """يدخل المنتج المؤكد إلى ``our_catalog`` محلياً؛ فشله لا ينفي تأكيد Salla."""
+    row = confirmed_new_catalog_row(item, product_id)
+    if row is None:
+        return {"synced": False, "catalog_row": None, "error": "missing_catalog_identity"}
+    try:
+        from utils.db_manager import upsert_our_catalog
+
+        stats = upsert_our_catalog(
+            pd.DataFrame([row]), name_col="product_name",
+            id_col="product_id", price_col="price",
+        )
+        return {"synced": True, "catalog_row": row, "stats": stats}
+    except Exception as exc:  # لا نعكس تأكيد سلة بسبب تعطل كاش محلي
+        return {"synced": False, "catalog_row": row, "error": str(exc)[:200]}
+
+
 def to_csv(df: pd.DataFrame, path: Optional[str] = None) -> str:
     """يولّد CSV (UTF-8-SIG لدعم العربية في Excel)؛ يكتب للمسار إن مُرّر."""
     csv_text = df.to_csv(index=False)
@@ -415,14 +453,25 @@ class ExportService:
         outcome = parse_webhook_result(bool(http_ok), int(code or 0), body)
         state = str(outcome["state"])
         product_id = outcome.get("product_id")
-        # إنشاء منتج جديد بلا Salla ID ليس تأكيداً؛ إبقاء البطاقة يمنع نجاحاً
-        # كاذباً حتى لو أعاد السيناريو JSON {ok:true} ناقصاً.
-        if wtype == "new" and state == "confirmed" and not product_id:
-            state = "accepted"
-            outcome["message"] = (
-                "📨 استلم Make الطلب، لكن لم يُعِد معرّف منتج من سلة بعد"
-            )
+        # إنشاء منتج جديد بلا Salla ID ليس تأكيداً؛ كما أن معرّفاً واحداً لا
+        # يثبت دفعة من عدة منتجات. نبقي الدفعة accepted حتى يعيد Make عقداً
+        # مفصلاً لكل عنصر، فلا تختفي عناصر أو تتكرر بسبب إعادة المحاولة.
+        if wtype == "new" and state == "confirmed":
+            if not product_id:
+                state = "accepted"
+                outcome["message"] = (
+                    "📨 استلم Make الطلب، لكن لم يُعِد معرّف منتج من سلة بعد"
+                )
+            elif len(products) != 1:
+                state = "accepted"
+                product_id = None
+                outcome["message"] = (
+                    "📨 استلم Make الدفعة، لكن يلزم تأكيد Salla مفصّل لكل منتج قبل اعتمادها"
+                )
         confirmed = state == "confirmed"
+        catalog_sync: dict[str, Any] = {}
+        if wtype == "new" and confirmed:
+            catalog_sync = sync_confirmed_new_product(products[0], product_id)
         result: dict[str, Any] = {
             "success": http_ok and state != "failed",
             "confirmed": confirmed, "state": state,
@@ -432,6 +481,11 @@ class ExportService:
             # only confirmed rows as processed in the UI.
             "delivered_items": list(products) if confirmed else [],
         }
+        if wtype == "new":
+            result["catalog_synced"] = bool(catalog_sync.get("synced"))
+            result["catalog_row"] = catalog_sync.get("catalog_row")
+            if catalog_sync.get("error"):
+                result["catalog_sync_error"] = catalog_sync["error"]
         if not result["success"]:
             # رسالة الخطأ الحقيقية من Make (سبب الرفض) لا رقم الحالة فقط.
             result["error"] = f"HTTP {code}: {body}" if body else f"HTTP {code}"

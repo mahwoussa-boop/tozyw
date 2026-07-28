@@ -9,6 +9,7 @@ from services.export_service import (
     _clean_pid,
     _extract_no,
     _section_price,
+    confirmed_new_catalog_row,
     to_make_payload,
     to_new_products_payload,
 )
@@ -25,6 +26,12 @@ def _isolate_send_log(monkeypatch, tmp_path):
     db = str(tmp_path / "sendlog.db")
     monkeypatch.setattr(_sl, "get_data_db_path", lambda *_a, **_k: db)
     _sl.init_send_log(db)
+    # تأكيد Make في هذه الوحدة لا يجوز أن يكتب في our_catalog الحيّ؛ الاختبار
+    # المتخصص أدناه يحقن مزامنته الخاصة ويتحقق من نداءها.
+    monkeypatch.setattr(
+        "services.export_service.sync_confirmed_new_product",
+        lambda *_args: {"synced": False, "catalog_row": None},
+    )
 
 
 def test_salla_columns_exact_count_and_first() -> None:
@@ -172,6 +179,51 @@ def test_new_product_with_salla_product_id_is_confirmed() -> None:
     assert result["success"] is True
     assert result["state"] == "confirmed"
     assert result["confirmed"] is True and result["product_id"] == 12345
+
+
+def test_confirmed_new_product_catalog_row_uses_returned_salla_id() -> None:
+    row = confirmed_new_catalog_row(
+        {"أسم المنتج": "عطر مؤكد", "سعر المنتج": 249, "product_id": "منافس-9"},
+        12345,
+    )
+    assert row == {"product_id": "12345", "product_name": "عطر مؤكد", "price": 249.0}
+
+
+def test_confirmed_single_new_product_syncs_local_catalog(monkeypatch) -> None:
+    class _Resp:
+        status_code = 200
+        text = '{"ok": true, "product_id": 12345}'
+
+    captured = {}
+    monkeypatch.setattr(
+        "services.export_service.sync_confirmed_new_product",
+        lambda item, product_id: captured.update(item=item, product_id=product_id) or {
+            "synced": True,
+            "catalog_row": {"product_id": "12345", "product_name": "عطر", "price": 99.0},
+        },
+    )
+    result = ExportService(poster=lambda *a, **k: _Resp()).post_to_make(
+        "http://hook", [{"أسم المنتج": "عطر", "سعر المنتج": 99}], envelope="data",
+    )
+    assert captured["product_id"] == 12345
+    assert result["catalog_synced"] is True
+    assert result["catalog_row"]["product_id"] == "12345"
+
+
+def test_bulk_new_product_needs_per_item_confirmation(monkeypatch) -> None:
+    class _Resp:
+        status_code = 200
+        text = '{"ok": true, "product_id": 12345}'
+
+    monkeypatch.setattr(
+        "services.export_service.sync_confirmed_new_product",
+        lambda *_args: pytest.fail("bulk confirmation must not sync a single catalog row"),
+    )
+    result = ExportService(poster=lambda *a, **k: _Resp()).post_to_make(
+        "http://hook", [{"أسم المنتج": "عطر 1"}, {"أسم المنتج": "عطر 2"}], envelope="data",
+    )
+    assert result["state"] == "accepted" and result["confirmed"] is False
+    assert result["catalog_synced"] is False
 
 
 def test_to_csv_returns_text() -> None:

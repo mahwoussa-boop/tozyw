@@ -5,6 +5,7 @@ from core.enums import SectionType
 from ui.components.action_bar import (
     _delivery_identifiers, chunk_payload, page_keys, send_in_batches,
 )
+from ui.components.card_actions import _append_confirmed_catalog_row
 from ui.components.filter_bar import Filters, apply_filters, options_for
 from ui.components.pagination import paginate
 from ui.components.product_card import build_card, card_tool_links
@@ -279,7 +280,7 @@ def test_send_in_batches_aggregates() -> None:
         svc, "http://x", [1, 2, 3, 4, 5], batch_size=2, sleep=lambda _s: None,
     )
     assert out == {
-        "success": True, "sent": 5, "failed": 0, "total": 5, "errors": [],
+        "success": True, "sent": 5, "accepted": 0, "failed": 0, "total": 5, "errors": [],
         "blocked_low_price": [], "held_outside_band": [],
     }
     assert [len(c) for c in svc.calls] == [2, 2, 1]
@@ -293,7 +294,7 @@ def test_send_in_batches_retries_then_fails() -> None:
         svc, "http://x", [1, 2], batch_size=5, max_retries=3, sleep=lambda _s: None,
     )
     assert out == {
-        "success": False, "sent": 0, "failed": 2, "total": 2, "errors": ["500"],
+        "success": False, "sent": 0, "accepted": 0, "failed": 2, "total": 2, "errors": ["500"],
         "blocked_low_price": [], "held_outside_band": [],
     }
     assert len(svc.calls) == 3
@@ -306,6 +307,22 @@ def test_send_in_batches_threads_envelope() -> None:
         svc, "http://x", [1], batch_size=5, sleep=lambda _s: None, envelope="data",
     )
     assert svc.envelopes == ["data"]
+
+
+def test_send_in_batches_does_not_retry_accepted_delivery() -> None:
+    class _AcceptedService:
+        calls = 0
+
+        def post_to_make(self, _url, _chunk, **_kwargs):
+            self.calls += 1
+            return {"success": True, "confirmed": False, "state": "accepted"}
+
+    svc = _AcceptedService()
+    out = send_in_batches(
+        svc, "http://x", [1, 2], batch_size=2, max_retries=3, sleep=lambda _s: None,
+    )
+    assert svc.calls == 1
+    assert out["sent"] == 0 and out["accepted"] == 2 and out["failed"] == 0
 
 
 def test_send_in_batches_exposes_only_confirmed_payload_to_callback() -> None:
@@ -330,6 +347,22 @@ def test_delivery_identifiers_use_payload_identity() -> None:
         {"NO": "42", "name": "عطر A"},
         {"product_id": 7, "اسم المنتج": "عطر B"},
     ]) == ({"42", "7"}, {"عطر A", "عطر B"})
+
+
+def test_confirmed_catalog_row_updates_session_catalog_without_duplicate() -> None:
+    state = AppState()
+    state.our_catalog = pd.DataFrame({
+        "معرف_المنتج": ["1"], "المنتج": ["قديم"], "السعر": [10.0],
+    })
+    assert _append_confirmed_catalog_row(state, {
+        "product_id": "2", "product_name": "عطر جديد", "price": 99,
+    })
+    assert state.our_catalog["معرف_المنتج"].tolist() == ["1", "2"]
+    assert _append_confirmed_catalog_row(state, {
+        "product_id": "2", "product_name": "عطر جديد", "price": 101,
+    })
+    assert len(state.our_catalog) == 2
+    assert state.our_catalog.loc[1, "السعر"] == 101.0
 
 
 class _FloorGuardStubService:

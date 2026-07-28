@@ -79,18 +79,19 @@ def send_in_batches(
     """
     chunks = chunk_payload(products, batch_size)
     total = len(products)
-    sent = failed = 0
+    sent = accepted = failed = 0
     errors: list[str] = []
     blocked_low_price: list = []  # أ2: عناصر حجزها send_floor_guard — لا فشل ولا إرسال
     held_outside_band: list = []  # أ4: عناصر حجزها send_band_guard (خارج نطاق v1) — لا فشل ولا إرسال
     for index, chunk in enumerate(chunks):
-        ok = False
+        ok = pending_confirmation = False
         last_err = ""
         res: dict[str, Any] = {}
         for attempt in range(1, max_retries + 1):
             try:
                 res = service.post_to_make(url, chunk, envelope=envelope)
                 ok = bool(res.get("confirmed", res.get("success")))
+                pending_confirmation = res.get("state") == "accepted"
                 if not ok:
                     last_err = str(
                         res.get("body") or res.get("error")
@@ -99,7 +100,9 @@ def send_in_batches(
                 ok = False
                 last_err = str(exc)
                 res = {}
-            if ok:
+            if ok or pending_confirmation or res.get("state") in {
+                "blocked_low_price", "held_outside_band",
+            }:
                 break
             if attempt < max_retries:
                 sleep(2 * attempt)
@@ -107,7 +110,9 @@ def send_in_batches(
         _held = res.get("held_outside_band", []) or []
         blocked_low_price.extend(_blocked)
         held_outside_band.extend(_held)
-        sent += (len(chunk) - len(_blocked) - len(_held)) if ok else 0
+        eligible = len(chunk) - len(_blocked) - len(_held)
+        sent += eligible if ok else 0
+        accepted += eligible if pending_confirmation else 0
         if ok and confirmed_items_cb:
             # The ExportService provides this field only after Make/Salla
             # confirmation.  Do not infer it from the HTTP response or from
@@ -115,15 +120,19 @@ def send_in_batches(
             confirmed_items = res.get("delivered_items", [])
             if isinstance(confirmed_items, list):
                 confirmed_items_cb(confirmed_items)
-        failed += 0 if ok else len(chunk)
-        if not ok and last_err:
+        if not ok and not pending_confirmation and not (_blocked or _held):
+            failed += len(chunk)
+        if not ok and not pending_confirmation and last_err:
             errors.append(last_err)
         if progress_cb:
-            progress_cb(sent + failed, total)
+            progress_cb(
+                sent + accepted + failed + len(blocked_low_price) + len(held_outside_band),
+                total,
+            )
         if index < len(chunks) - 1:
             sleep(0.5)
     return {
-        "success": sent > 0, "sent": sent, "failed": failed,
+        "success": sent > 0, "sent": sent, "accepted": accepted, "failed": failed,
         "total": total, "errors": errors[:5],
         "blocked_low_price": blocked_low_price,
         "held_outside_band": held_outside_band,
@@ -277,7 +286,12 @@ def _send_section_to_make(st: Any, df: pd.DataFrame, key: str) -> None:
                 except Exception:
                     pass  # لا انهيار على صف فاسد
             state.persist_results()
-    elif result["failed"]:
+    if result.get("accepted"):
+        st.warning(
+            f"📨 استلم Make {result['accepted']} منتجاً، لكن لم يصل تأكيد Salla النهائي؛ "
+            "لم نعد إرسالها ولم نخفِها من المراجعة."
+        )
+    if not result["sent"] and result["failed"]:
         st.error(f"❌ فشل الإرسال ({result['failed']} منتجاً)")
     # أ2: عدّاد ما حجزه send_floor_guard (سعر < 50% من وسيط السوق) — لا فشل ولا صمت.
     _blocked = result.get("blocked_low_price") or []
